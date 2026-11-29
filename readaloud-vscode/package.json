@@ -1,6 +1,6 @@
 {
   "name": "readaloud-vscode",
-  "displayName": "Read Aloud for Claude Code",
+  "displayName": "Readout: Spoken Summaries for Claude Code",
   "description": "Speaks Claude Code's replies aloud with a local Kokoro voice.",
   "version": "0.2.2",
   "publisher": "aurorawarp",
