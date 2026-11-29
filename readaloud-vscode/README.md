@@ -1,4 +1,4 @@
-# Readout: Spoken Summaries for Claude Code
+# Readout: Smart Spoken Summaries for Claude Code
 
 Hear Claude's replies. After every turn, a short summary in Claude's own voice is spoken by a local Kokoro voice. Tables, code and diagrams are pointed at, summarized or read out, as you choose.
 

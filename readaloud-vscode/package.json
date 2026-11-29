@@ -1,7 +1,7 @@
 {
   "name": "readaloud-vscode",
-  "displayName": "Readout: Spoken Summaries for Claude Code",
-  "description": "Speaks Claude Code's replies aloud with a local Kokoro voice.",
+  "displayName": "Readout: Smart Spoken Summaries for Claude Code",
+  "description": "Hear a short, smart summary of every Claude Code reply in a local voice. Choose compact, minimal or word for word, 28 voices and speed, with one on/off switch per chat.",
   "version": "0.2.2",
   "publisher": "aurorawarp",
   "author": "aurorawarp",
