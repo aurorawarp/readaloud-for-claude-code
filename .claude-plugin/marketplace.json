@@ -1,0 +1,12 @@
+{
+  "name": "readaloud",
+  "description": "Read Aloud for Claude Code",
+  "owner": { "name": "absimaldata" },
+  "plugins": [
+    {
+      "name": "readaloud",
+      "source": "./",
+      "description": "Speaks Claude's replies aloud: a short summary in Claude's voice after every turn, with a local Kokoro voice."
+    }
+  ]
+}

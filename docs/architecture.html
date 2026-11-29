@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Read Aloud Architecture</title>
+<style>
+  :root {
+    --bg: #fbfaf7; --surface: #ffffff; --ink: #1d1d1b; --muted: #66635c; --line: #d9d5cc;
+    --accent: #b4532a; --accent-soft: #f6e6dc;
+    --local: #2f6f5e; --local-soft: #e3f0ec;
+    --cloud: #3f5fa8; --cloud-soft: #e5ebf7;
+    --store: #8a6a12; --store-soft: #f5edd6;
+    --arrow: #57544e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #161614; --surface: #1f1f1c; --ink: #ecebe6; --muted: #a29f96; --line: #3a3934;
+      --accent: #e08a5c; --accent-soft: #3a2a20;
+      --local: #6fc2a8; --local-soft: #1e302a;
+      --cloud: #8fa9e6; --cloud-soft: #1f2638;
+      --store: #d9b65a; --store-soft: #322a16;
+      --arrow: #b3b0a7;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #161614; --surface: #1f1f1c; --ink: #ecebe6; --muted: #a29f96; --line: #3a3934;
+    --accent: #e08a5c; --accent-soft: #3a2a20;
+    --local: #6fc2a8; --local-soft: #1e302a;
+    --cloud: #8fa9e6; --cloud-soft: #1f2638;
+    --store: #d9b65a; --store-soft: #322a16;
+    --arrow: #b3b0a7;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1080px; margin: 0 auto; padding: 40px 16px 64px; }
+  h1 { font-size: 30px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 20px; margin: 44px 0 10px; }
+  p.lede { color: var(--muted); margin: 0 0 24px; max-width: 70ch; }
+  p, li { max-width: 75ch; }
+  figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 10px; }
+  svg { width: 100%; height: auto; display: block; }
+  svg text { fill: var(--ink); font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  svg .t { font-size: 15px; font-weight: 600; }
+  svg .s { font-size: 12.5px; fill: var(--muted); }
+  svg .lbl { font-size: 12px; fill: var(--muted); }
+  svg .local { fill: var(--local-soft); stroke: var(--local); stroke-width: 1.5; }
+  svg .cloud { fill: var(--cloud-soft); stroke: var(--cloud); stroke-width: 1.5; stroke-dasharray: 6 4; }
+  svg .store { fill: var(--store-soft); stroke: var(--store); stroke-width: 1.5; }
+  svg .daemon { fill: none; stroke: var(--accent); stroke-width: 2; }
+  svg .inner { fill: var(--accent-soft); stroke: var(--accent); stroke-width: 1.2; }
+  svg .frame { fill: none; stroke: var(--line); stroke-width: 1.5; stroke-dasharray: 2 5; }
+  svg .ar { fill: none; stroke: var(--arrow); stroke-width: 1.6; marker-end: url(#head); }
+  svg .ard { fill: none; stroke: var(--arrow); stroke-width: 1.4; stroke-dasharray: 5 4; marker-end: url(#head); }
+  svg .axis { stroke: var(--line); stroke-width: 2; }
+  svg .bar-c { fill: var(--muted); opacity: .35; }
+  svg .bar-h { fill: var(--cloud); opacity: .75; }
+  svg .bar-b { fill: var(--accent); }
+  svg .bar-s { fill: var(--local); }
+  table { border-collapse: collapse; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: 15px; }
+  th, td { text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  tr:last-child td { border-bottom: 0; }
+  code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: .9em; background: var(--accent-soft); padding: 1px 5px; border-radius: 4px; }
+  .scroll { overflow-x: auto; }
+  .keys { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 12px 0 0; font-size: 14px; color: var(--muted); }
+  .keys span::before { content: ""; display: inline-block; width: 14px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid; }
+  .k-local::before { background: var(--local-soft); border-color: var(--local) !important; }
+  .k-daemon::before { background: var(--accent-soft); border-color: var(--accent) !important; }
+  .k-store::before { background: var(--store-soft); border-color: var(--store) !important; }
+  .k-cloud::before { background: var(--cloud-soft); border-color: var(--cloud) !important; border-style: dashed !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Read Aloud for Claude Code: how it works</h1>
+  <p class="lede">After every reply, Claude's answer is turned into a short spoken summary in Claude's own voice and played on your PC. The voice runs locally. Only the summary request goes out, through your own Claude Code login.</p>
+
+  <h2>The blocks</h2>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 720" role="img" aria-labelledby="d1t d1d" style="min-width:720px">
+      <title id="d1t">Read Aloud block diagram</title>
+      <desc id="d1d">Claude Code hooks send each prompt and reply to a local daemon. The daemon prepares the text, asks Haiku for a summary, bridges the wait with the answer's own sentences, synthesizes speech with Kokoro and plays it through ffplay. Settings live in state.json, written by the VS Code extension, the /readaloud command and the installer.</desc>
+      <defs>
+        <marker id="head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--arrow)"/>
+        </marker>
+      </defs>
+
+      <!-- internet -->
+      <rect class="cloud" x="520" y="10" width="240" height="58" rx="10"/>
+      <text class="t" x="640" y="34" text-anchor="middle">Anthropic · Claude Haiku</text>
+      <text class="s" x="640" y="54" text-anchor="middle">via <tspan font-family="monospace">claude -p</tspan>, your own login</text>
+
+      <!-- your PC frame -->
+      <rect class="frame" x="8" y="84" width="984" height="626" rx="14"/>
+      <text class="lbl" x="22" y="104">YOUR PC</text>
+
+      <!-- Claude Code + hooks -->
+      <rect class="local" x="24" y="120" width="214" height="72" rx="10"/>
+      <text class="t" x="131" y="150" text-anchor="middle">Claude Code</text>
+      <text class="s" x="131" y="170" text-anchor="middle">VS Code or terminal</text>
+
+      <rect class="local" x="24" y="240" width="214" height="104" rx="10"/>
+      <text class="t" x="131" y="266" text-anchor="middle">Hooks · hook.mjs</text>
+      <text class="s" x="131" y="290" text-anchor="middle">you send a prompt → /prompt</text>
+      <text class="s" x="131" y="310" text-anchor="middle">Claude finishes → /speak</text>
+      <text class="s" x="131" y="330" text-anchor="middle">async: never slows Claude</text>
+      <path class="ar" d="M131 192 V238"/>
+
+      <!-- daemon -->
+      <rect class="daemon" x="270" y="112" width="470" height="420" rx="14"/>
+      <text class="t" x="290" y="136" fill="var(--accent)" style="fill:var(--accent)">Daemon · daemon.mjs</text>
+      <text class="s" x="736" y="136" text-anchor="end">one per PC, localhost only</text>
+
+      <rect class="inner" x="290" y="150" width="430" height="44" rx="8"/>
+      <text class="t" x="505" y="170" text-anchor="middle" style="font-size:14px">Local API (token checked)</text>
+      <text class="s" x="505" y="186" text-anchor="middle">/prompt · /speak · /stop · /health · /replay · /test</text>
+      <path class="ar" d="M238 292 H254 V172 H288"/>
+
+      <rect class="inner" x="290" y="222" width="205" height="72" rx="8"/>
+      <text class="t" x="392" y="248" text-anchor="middle" style="font-size:14px">Text prep · lib/text.mjs</text>
+      <text class="s" x="392" y="266" text-anchor="middle">tables, code, diagrams found</text>
+      <text class="s" x="392" y="283" text-anchor="middle">markdown → speakable text</text>
+
+      <rect class="inner" x="515" y="222" width="205" height="72" rx="8"/>
+      <text class="t" x="617" y="248" text-anchor="middle" style="font-size:14px">Summarizer</text>
+      <text class="s" x="617" y="266" text-anchor="middle">summarize.mjs · one Haiku</text>
+      <text class="s" x="617" y="283" text-anchor="middle">child per chat, started early</text>
+
+      <path class="ar" d="M392 194 V220"/>
+      <path class="ar" d="M617 194 V220"/>
+      <path class="ar" d="M720 276 H804 V30 H762"/>
+      <path class="ar" d="M762 58 H782 V240 H722"/>
+      <text class="lbl" x="814" y="112">reply text goes up,</text>
+      <text class="lbl" x="814" y="130">summary streams back</text>
+
+      <rect class="inner" x="290" y="322" width="430" height="62" rx="8"/>
+      <text class="t" x="505" y="346" text-anchor="middle" style="font-size:14px">Bridge + pieces</text>
+      <text class="s" x="505" y="366" text-anchor="middle">answer's own sentences play while Haiku thinks; the summary takes over</text>
+      <path class="ar" d="M392 294 V320"/>
+      <path class="ar" d="M617 294 V320"/>
+
+      <rect class="inner" x="290" y="412" width="205" height="80" rx="8"/>
+      <text class="t" x="392" y="438" text-anchor="middle" style="font-size:14px">Kokoro voice</text>
+      <text class="s" x="392" y="456" text-anchor="middle">speak.mjs · af_heart, CPU</text>
+      <text class="s" x="392" y="474" text-anchor="middle">made far ahead of playback</text>
+
+      <rect class="inner" x="515" y="412" width="205" height="80" rx="8"/>
+      <text class="t" x="617" y="438" text-anchor="middle" style="font-size:14px">Player</text>
+      <text class="s" x="617" y="456" text-anchor="middle">player.mjs · one ffplay stream</text>
+      <text class="s" x="617" y="474" text-anchor="middle">80 ms pauses, silence trimmed</text>
+      <path class="ar" d="M392 384 V410"/>
+      <path class="ar" d="M495 452 H513"/>
+
+      <rect class="local" x="780" y="422" width="190" height="60" rx="10"/>
+      <text class="t" x="875" y="448" text-anchor="middle">Your speakers</text>
+      <text class="s" x="875" y="466" text-anchor="middle">or headphones</text>
+      <path class="ar" d="M720 452 H778"/>
+
+      <!-- settings -->
+      <rect class="store" x="380" y="572" width="250" height="62" rx="10"/>
+      <text class="t" x="505" y="598" text-anchor="middle">state.json</text>
+      <text class="s" x="505" y="618" text-anchor="middle">on/off, mode, voice, speed, token</text>
+      <path class="ard" d="M505 572 V534"/>
+      <text class="lbl" x="513" y="558">read live</text>
+
+      <rect class="local" x="24" y="544" width="220" height="90" rx="10"/>
+      <text class="t" x="134" y="570" text-anchor="middle">VS Code extension</text>
+      <text class="s" x="134" y="590" text-anchor="middle">🔊 button, settings mirror</text>
+      <text class="s" x="134" y="608" text-anchor="middle">starts the daemon,</text>
+      <text class="s" x="134" y="624" text-anchor="middle">checks it every 60 s</text>
+      <path class="ar" d="M244 600 H378"/>
+      <path class="ar" d="M200 544 V512 H268"/>
+
+      <rect class="local" x="24" y="650" width="220" height="46" rx="10"/>
+      <text class="t" x="134" y="671" text-anchor="middle" style="font-size:14px">/readaloud · toggle.mjs</text>
+      <text class="s" x="134" y="688" text-anchor="middle">on, off, stop, mode</text>
+      <path class="ar" d="M244 673 H505 V636"/>
+
+      <rect class="local" x="780" y="560" width="190" height="96" rx="10"/>
+      <text class="t" x="875" y="586" text-anchor="middle">Installer</text>
+      <text class="s" x="875" y="606" text-anchor="middle">install.mjs · copies runtime,</text>
+      <text class="s" x="875" y="624" text-anchor="middle">merges hooks (with backup),</text>
+      <text class="s" x="875" y="642" text-anchor="middle">fetches the voice model</text>
+      <path class="ar" d="M780 603 H632"/>
+
+      <!-- legend -->
+      <text class="lbl" x="814" y="310">Solid border: on your PC</text>
+      <text class="lbl" x="814" y="330">Dashed: over the internet</text>
+      <text class="lbl" x="814" y="350">Nothing else leaves your PC</text>
+    </svg>
+    </div>
+    <div class="keys">
+      <span class="k-local">Claude Code side and tools</span>
+      <span class="k-daemon">Daemon parts</span>
+      <span class="k-store">Settings file</span>
+      <span class="k-cloud">Internet</span>
+    </div>
+    <figcaption>Every writer changes one field of state.json at a time (write to a temp file, then rename). The daemon re-reads it on every request, so a change applies from the next sentence.</figcaption>
+  </figure>
+
+  <h2>One reply, start to finish</h2>
+  <figure>
+    <div class="scroll">
+    <svg viewBox="0 0 1000 300" role="img" aria-labelledby="d2t d2d" style="min-width:720px">
+      <title id="d2t">Timeline of one reply</title>
+      <desc id="d2d">The Haiku child starts when you send the prompt. When Claude finishes, the first sentence of its answer plays within about half a second, more answer sentences fill the wait, and the Haiku summary takes over after about 2 to 4 seconds.</desc>
+      <defs>
+        <marker id="head2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M0 0 L10 5 L0 10 z" fill="var(--arrow)"/>
+        </marker>
+      </defs>
+      <line class="axis" x1="40" y1="250" x2="960" y2="250"/>
+      <text class="lbl" x="40" y="275">you send a prompt</text>
+      <text class="lbl" x="400" y="275" text-anchor="middle">Claude finishes</text>
+      <text class="lbl" x="960" y="275" text-anchor="end">time →</text>
+      <line x1="400" y1="40" x2="400" y2="250" stroke="var(--line)" stroke-width="1.5" stroke-dasharray="4 4"/>
+
+      <rect class="bar-c" x="40" y="60" width="360" height="30" rx="6"/>
+      <text class="t" x="52" y="80" style="font-size:13px">Claude works (any length)</text>
+
+      <rect class="bar-h" x="40" y="110" width="80" height="30" rx="6"/>
+      <rect class="bar-h" x="120" y="110" width="280" height="30" rx="6" opacity=".35"/>
+      <text class="t" x="128" y="130" style="font-size:13px">Haiku child ready, waiting</text>
+      <rect class="bar-h" x="400" y="110" width="250" height="30" rx="6"/>
+      <text class="t" x="410" y="130" style="font-size:13px;fill:#fff">Haiku reads the reply, thinks</text>
+
+      <rect class="bar-b" x="410" y="160" width="240" height="30" rx="6"/>
+      <text class="t" x="420" y="180" style="font-size:13px;fill:#fff">bridge: the answer's own sentences</text>
+
+      <rect class="bar-s" x="650" y="160" width="300" height="30" rx="6"/>
+      <text class="t" x="660" y="180" style="font-size:13px;fill:#fff">summary, in Claude's voice</text>
+
+      <text class="s" x="410" y="214">first sound ≈ 0.2–0.5 s</text>
+      <text class="s" x="650" y="214">summary starts ≈ 2–4 s</text>
+      <text class="s" x="650" y="232">(repeats of bridged sentences skipped)</text>
+    </svg>
+    </div>
+    <figcaption>The Haiku child is started when you send the prompt, so it is warm by the time Claude finishes. Times are measured on a Windows 11 PC; Haiku's thinking time is the part we can't shorten through a login.</figcaption>
+  </figure>
+
+  <h2>The parts</h2>
+  <div class="scroll">
+  <table>
+    <tr><th>Part</th><th>File</th><th>What it does</th></tr>
+    <tr><td>Hooks</td><td><code>hook.mjs</code></td><td>Runs in the background on every prompt and every finished reply, posts them to the daemon, starts it if it isn't running. Writes nothing to the chat.</td></tr>
+    <tr><td>Daemon</td><td><code>daemon.mjs</code></td><td>One long-running process per PC. Keeps the voice model loaded, runs the per-chat rules (typing stops that chat's speech, a new reply replaces the old one), exits after 30 min idle.</td></tr>
+    <tr><td>Text prep</td><td><code>lib/text.mjs</code></td><td>Finds tables, code and diagrams; turns markdown into words (a link is "a link", a path is its file name); splits sentences.</td></tr>
+    <tr><td>Summarizer</td><td><code>summarize.mjs</code></td><td>Starts a lean Haiku child per chat (no CLAUDE.md, memory or tools) and streams its summary back sentence by sentence.</td></tr>
+    <tr><td>Voice</td><td><code>speak.mjs</code></td><td>Kokoro (kokoro-js) on the CPU. Makes audio as far ahead of playback as it can.</td></tr>
+    <tr><td>Player</td><td><code>player.mjs</code></td><td>One ffplay stream per reply, so there is no click or delay between sentences. Opened when you send a prompt, closed when idle.</td></tr>
+    <tr><td>Settings</td><td><code>lib/state.mjs</code></td><td>The one settings file, <code>~/.claude/readaloud/state.json</code>, with safe one-field writes.</td></tr>
+    <tr><td>Command</td><td><code>toggle.mjs</code></td><td><code>/readaloud on | off | on all | off all | stop | word | compact | minimal</code>. On and off apply to the chat you type them in.</td></tr>
+    <tr><td>Extension</td><td><code>readaloud-vscode/</code></td><td>The 🔊 button (on or off everywhere), every setting in VS Code's Settings, test voice, replay, open log.</td></tr>
+    <tr><td>Installer</td><td><code>install.mjs</code></td><td>Copies the runtime to <code>~/.claude/readaloud</code>, adds the two hooks to Claude Code's settings after a backup, writes <code>/readaloud</code>, downloads and checks the voice model. <code>--uninstall</code> removes only what it added.</td></tr>
+  </table>
+  </div>
+
+  <h2>Modes</h2>
+  <ul>
+    <li><strong>Compact</strong> (default): a short summary in Claude's voice. Tables, code and diagrams are pointed at, summarized or read out, as you choose.</li>
+    <li><strong>Minimal</strong>: two or three sentences, then "The rest is in my reply."</li>
+    <li><strong>Word for word</strong>: the reply as written, with Haiku used only for the blocks.</li>
+  </ul>
+
+  <h2>Privacy and safety</h2>
+  <ul>
+    <li>The reply text goes to Anthropic through your own Claude Code login, the same place Claude Code already sends it. No other service is contacted.</li>
+    <li>The voice is made and played on your PC. No audio is uploaded.</li>
+    <li>The daemon listens on localhost only and refuses any request without the token in <code>state.json</code>.</li>
+    <li>Sessions run headless (<code>claude -p</code>, the SDK) are never spoken, and Read Aloud's own Haiku child is never spoken.</li>
+  </ul>
+</main>
+</body>
+</html>

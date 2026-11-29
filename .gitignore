@@ -1,0 +1,12 @@
+node_modules/
+models/
+*.vsix
+*.log
+log.txt
+state.json
+# local research notes contain personal paths (R10); keep them out of the public repo
+research/
+# confident-plan run files (local notes, personal paths)
+runs/
+readaloud-vscode/out/
+.recursive-review/

@@ -1,0 +1,272 @@
+{
+  "name": "readaloud-vscode",
+  "displayName": "Read Aloud for Claude Code",
+  "description": "Speaks Claude Code's replies aloud with a local Kokoro voice.",
+  "version": "0.1.0",
+  "publisher": "absimaldata",
+  "author": "absimaldata",
+  "license": "MIT",
+  "icon": "icon.png",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/absimaldata/readaloud-for-claude-code"
+  },
+  "homepage": "https://github.com/absimaldata/readaloud-for-claude-code#readme",
+  "bugs": {
+    "url": "https://github.com/absimaldata/readaloud-for-claude-code/issues"
+  },
+  "private": true,
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "readaloud.toggle",
+        "title": "Toggle",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readaloud.stop",
+        "title": "Stop speaking",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readaloud.testVoice",
+        "title": "Test voice",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readaloud.replayLast",
+        "title": "Replay last",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readaloud.openLog",
+        "title": "Open log",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readaloud.restartDaemon",
+        "title": "Restart daemon",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readaloud.settings",
+        "title": "Settings",
+        "category": "Read Aloud"
+      }
+    ],
+    "configuration": {
+      "title": "Read Aloud",
+      "properties": {
+        "readaloud.enabled": {
+          "type": "boolean",
+          "default": true,
+          "order": 0,
+          "description": "Speak Claude's replies."
+        },
+        "readaloud.mode": {
+          "type": "string",
+          "default": "compact",
+          "order": 1,
+          "enum": [
+            "word",
+            "compact",
+            "minimal"
+          ],
+          "enumDescriptions": [
+            "Word for word: the reply itself, markdown stripped (no Haiku).",
+            "Compact: a short spoken summary in Claude's voice.",
+            "Minimal: only the outcome and any decision you need to make."
+          ],
+          "description": "How much of each reply is spoken."
+        },
+        "readaloud.blocks": {
+          "type": "string",
+          "default": "summarize",
+          "order": 2,
+          "enum": [
+            "point",
+            "summarize",
+            "readout"
+          ],
+          "enumDescriptions": [
+            "Point to them (\"there's a code block here\").",
+            "Summarize what they show.",
+            "Read them out."
+          ],
+          "description": "Code blocks, tables and diagrams. Used by word for word and compact; minimal ignores it."
+        },
+        "readaloud.voice": {
+          "type": "string",
+          "default": "af_heart",
+          "order": 3,
+          "enum": [
+            "af_heart",
+            "af_alloy",
+            "af_aoede",
+            "af_bella",
+            "af_jessica",
+            "af_kore",
+            "af_nicole",
+            "af_nova",
+            "af_river",
+            "af_sarah",
+            "af_sky",
+            "am_adam",
+            "am_echo",
+            "am_eric",
+            "am_fenrir",
+            "am_liam",
+            "am_michael",
+            "am_onyx",
+            "am_puck",
+            "am_santa",
+            "bf_emma",
+            "bf_isabella",
+            "bm_george",
+            "bm_lewis",
+            "bf_alice",
+            "bf_lily",
+            "bm_daniel",
+            "bm_fable"
+          ],
+          "enumDescriptions": [
+            "Heart (Female, en-us)",
+            "Alloy (Female, en-us)",
+            "Aoede (Female, en-us)",
+            "Bella (Female, en-us)",
+            "Jessica (Female, en-us)",
+            "Kore (Female, en-us)",
+            "Nicole (Female, en-us)",
+            "Nova (Female, en-us)",
+            "River (Female, en-us)",
+            "Sarah (Female, en-us)",
+            "Sky (Female, en-us)",
+            "Adam (Male, en-us)",
+            "Echo (Male, en-us)",
+            "Eric (Male, en-us)",
+            "Fenrir (Male, en-us)",
+            "Liam (Male, en-us)",
+            "Michael (Male, en-us)",
+            "Onyx (Male, en-us)",
+            "Puck (Male, en-us)",
+            "Santa (Male, en-us)",
+            "Emma (Female, en-gb)",
+            "Isabella (Female, en-gb)",
+            "George (Male, en-gb)",
+            "Lewis (Male, en-gb)",
+            "Alice (Female, en-gb)",
+            "Lily (Female, en-gb)",
+            "Daniel (Male, en-gb)",
+            "Fable (Male, en-gb)"
+          ],
+          "description": "Kokoro voice."
+        },
+        "readaloud.speed": {
+          "type": "number",
+          "default": 1.35,
+          "minimum": 0.5,
+          "maximum": 2,
+          "order": 4,
+          "description": "Speaking speed (0.5 to 2.0, steps of 0.05).",
+          "multipleOf": 0.05
+        },
+        "readaloud.volume": {
+          "type": "integer",
+          "default": 100,
+          "minimum": 0,
+          "maximum": 100,
+          "order": 5,
+          "description": "Volume in percent."
+        },
+        "readaloud.pauseMs": {
+          "type": "integer",
+          "default": 80,
+          "minimum": 0,
+          "maximum": 1000,
+          "multipleOf": 10,
+          "order": 6,
+          "description": "Pause between sentences in ms."
+        },
+        "readaloud.trim": {
+          "type": "string",
+          "default": "tight",
+          "order": 7,
+          "enum": [
+            "off",
+            "gentle",
+            "tight"
+          ],
+          "enumDescriptions": [
+            "Keep Kokoro's lead-in and tail silence.",
+            "Cut silence below -66 dB.",
+            "Cut silence below -50 dB (punchy)."
+          ],
+          "description": "Trim silence at the start and end of each sentence."
+        },
+        "readaloud.keepEndMs": {
+          "type": "integer",
+          "default": 30,
+          "minimum": 0,
+          "maximum": 200,
+          "order": 8,
+          "description": "Ms of tail kept after the last loud sample, so a soft final sound isn't clipped."
+        },
+        "readaloud.shortReplyAsIs": {
+          "type": "boolean",
+          "default": true,
+          "order": 9,
+          "description": "Read short replies as they are (no summary)."
+        },
+        "readaloud.shortReplyWords": {
+          "type": "integer",
+          "default": 40,
+          "minimum": 1,
+          "order": 10,
+          "description": "A reply under this many words counts as short."
+        },
+        "readaloud.stopOnType": {
+          "type": "boolean",
+          "default": true,
+          "order": 11,
+          "description": "Stop speaking when you send a new prompt."
+        },
+        "readaloud.newReply": {
+          "type": "string",
+          "default": "replace",
+          "order": 12,
+          "enum": [
+            "replace",
+            "queue"
+          ],
+          "enumDescriptions": [
+            "Stop the current reply and speak the new one.",
+            "Speak the new reply after the current one ends."
+          ],
+          "description": "A new reply arrives while one is being spoken."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "gen-voices": "node scripts/gen-voices.mjs",
+    "compile": "tsc -p .",
+    "vscode:prepublish": "npm run compile",
+    "package": "npm run gen-voices && vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.4.0"
+  }
+}

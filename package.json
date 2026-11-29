@@ -1,0 +1,19 @@
+{
+  "name": "readaloud",
+  "version": "0.1.0",
+  "description": "Read Aloud for Claude Code: speaks Claude's replies with a local Kokoro voice.",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\"",
+    "bench:player": "node test/bench-player.mjs"
+  },
+  "dependencies": {
+    "kokoro-js": "1.2.1",
+    "@huggingface/transformers": "^3.5.1"
+  }
+}

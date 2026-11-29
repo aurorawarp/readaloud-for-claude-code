@@ -1,0 +1,248 @@
+// Read Aloud for Claude Code: status-bar toggle, commands, and the state.json <-> settings mirror.
+// state.json is the source of truth; the daemon and the hooks never depend on this extension.
+import * as vscode from 'vscode';
+import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, appendFileSync, watch, openSync, readSync, closeSync, fstatSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { request } from 'node:http';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+type State = Record<string, any>;
+type Health = { ok: boolean; loaded: boolean; pid: number; lastTimings?: { firstPieceMs: number | null } | null; lastErrors?: { kind: string; at: string; msg?: string }[]; voices?: string[] };
+type Mirror = {
+  mirrorKeys(pkg: unknown): string[];
+  mirrorWrites(a: { state: State; config: State; from: 'state' | 'config'; keys: string[] }): { state: State; config: State };
+};
+
+const BASE = process.env.READALOUD_HOME || join(homedir(), '.claude', 'readaloud');
+const P = { state: join(BASE, 'state.json'), port: join(BASE, 'port'), lock: join(BASE, 'daemon.lock'), log: join(BASE, 'log.txt'), daemon: join(BASE, 'daemon.mjs') };
+const START_DELAY_MS = 5000; // let VS Code finish its own start before Kokoro's 6 s load (fix 6)
+const HEARTBEAT_MS = 60000;
+const HEALTH_WAIT_MS = 10000;
+
+const log = (m: string) => { try { mkdirSync(BASE, { recursive: true }); appendFileSync(P.log, `${new Date().toISOString()} extension: ${m}\n`); } catch {} };
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let lastGood: State = {};
+let badLogged = false;
+function readState(): State {
+  let raw: string;
+  try { raw = readFileSync(P.state, 'utf8'); } catch { return lastGood; }
+  try {
+    const v = JSON.parse(raw);
+    if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('not an object');
+    lastGood = v; badLogged = false;
+  } catch (e: any) {
+    if (!badLogged) log(`state.json unreadable, keeping last good settings: ${e.message}`);
+    badLogged = true;
+  }
+  return lastGood;
+}
+
+// read-modify-write of the given fields only, through a temp file + rename
+function updateState(fields: State) {
+  const cur = readState();
+  // never write a state.json without the installer's token, nodePath and claudePath (they would be lost)
+  if (!cur.token) { log('state.json not written: unreadable and no good copy yet'); return; }
+  const next = { ...cur, ...fields };
+  mkdirSync(BASE, { recursive: true });
+  const tmp = `${P.state}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+  renameSync(tmp, P.state);
+  lastGood = next;
+}
+
+function post(path: string, body: unknown = {}, timeout = 2000): Promise<{ status: number; json: any } | null> {
+  return new Promise((res) => {
+    let port: number, token: string;
+    try { port = Number(readFileSync(P.port, 'utf8')); token = readState().token; } catch { return res(null); }
+    if (!port || !token) return res(null);
+    const data = JSON.stringify(body);
+    const req = request({ host: '127.0.0.1', port, path, method: 'POST', timeout, headers: { 'content-type': 'application/json', 'x-readaloud-token': token, 'content-length': Buffer.byteLength(data) } }, (r) => {
+      let out = '';
+      r.on('data', (c) => (out += c));
+      r.on('end', () => { let json: any = null; try { json = JSON.parse(out); } catch {} res({ status: r.statusCode ?? 0, json }); });
+    });
+    req.on('error', () => res(null));
+    req.on('timeout', () => { req.destroy(); res(null); });
+    req.end(data);
+  });
+}
+
+// /health's lastTimings when the daemon has answered; otherwise the newest "firstPieceMs=N" in the log
+let healthFirstMs: number | null = null;
+function lastFirstWord(): string | null {
+  if (healthFirstMs !== null) return `${(healthFirstMs / 1000).toFixed(1)} s`;
+  try {
+    const fd = openSync(P.log, 'r');
+    try {
+      const size = fstatSync(fd).size, len = Math.min(size, 16384), buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, size - len);
+      const all = [...buf.toString('utf8').matchAll(/firstPieceMs=(\d+)/g)];
+      return all.length ? `${(Number(all[all.length - 1][1]) / 1000).toFixed(1)} s` : null;
+    } finally { closeSync(fd); }
+  } catch { return null; }
+}
+
+const NOTICES: Record<string, string> = {
+  'ffplay-missing': 'Read Aloud can\'t find ffplay. Install FFmpeg (on Windows: winget install Gyan.FFmpeg), make sure ffplay is on PATH, then run "Read Aloud: Restart daemon".',
+  'login-expired': 'Read Aloud: Claude\'s login has expired, so replies can\'t be summarized. Run claude in a terminal and log in.',
+  'model-broken': 'Read Aloud: the Kokoro voice model failed to load. Run the installer again.',
+  'haiku-failed': 'Read Aloud: the Haiku summary failed. See the log for details.',
+};
+
+export async function activate(ctx: vscode.ExtensionContext) {
+  const M: Mirror = await import(pathToFileURL(join(__dirname, '..', 'src', 'mirror.mjs')).href);
+  const pkg = ctx.extension.packageJSON;
+  const KEYS = M.mirrorKeys(pkg);
+  const voiceProp = pkg.contributes.configuration.properties['readaloud.voice'];
+  let voices: string[] = [];
+  const shownKinds = new Set<string>();
+  let nodeNoticeShown = false;
+  log('activated');
+
+  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  item.command = 'readaloud.toggle';
+  const render = () => {
+    const st = lastGood, on = st.enabled !== false, fw = lastFirstWord();
+    item.text = on ? '🔊' : '🔇';
+    const offChats = Object.keys(st.mutedSessions ?? {}).length;
+    item.tooltip = `Read Aloud: ${on ? 'on' : 'off'}${on && offChats ? ` (off in ${offChats} chat${offChats > 1 ? 's' : ''})` : ''} · mode ${st.mode ?? 'compact'}${fw ? ` · last first word ${fw}` : ''}\nClick to turn ${on ? 'off' : 'on'}`;
+  };
+  readState(); render(); item.show();
+  ctx.subscriptions.push(item);
+
+  // ---- mirror ----
+  let applying = 0; // guard: our own settings writes shouldn't come back as edits
+  const configValues = () => {
+    const cfg = vscode.workspace.getConfiguration('readaloud');
+    return Object.fromEntries(KEYS.map((k) => { const i = cfg.inspect(k); return [k, i?.globalValue ?? i?.defaultValue]; }));
+  };
+  const stateToConfig = async () => {
+    const w = M.mirrorWrites({ state: readState(), config: configValues(), from: 'state', keys: KEYS });
+    render();
+    const cfg = vscode.workspace.getConfiguration('readaloud');
+    applying++;
+    try { for (const [k, v] of Object.entries(w.config)) await cfg.update(k, v, vscode.ConfigurationTarget.Global); }
+    catch (e: any) { log(`settings write failed: ${e.message}`); }
+    finally { applying--; }
+  };
+  ctx.subscriptions.push(vscode.workspace.onDidChangeConfiguration((e) => {
+    if (applying) return;
+    const keys = KEYS.filter((k) => e.affectsConfiguration(`readaloud.${k}`));
+    if (!keys.length) return;
+    const w = M.mirrorWrites({ state: readState(), config: configValues(), from: 'config', keys });
+    if (Object.keys(w.state).length) { try { updateState(w.state); } catch (err: any) { log(`state.json write failed: ${err.message}`); } }
+    render();
+  }));
+  // watch the folder, not the file: every writer replaces state.json by rename
+  let debounce: NodeJS.Timeout | undefined;
+  try {
+    mkdirSync(BASE, { recursive: true });
+    const w = watch(BASE, (_ev, name) => {
+      if (name !== 'state.json') return;
+      clearTimeout(debounce);
+      debounce = setTimeout(() => { stateToConfig(); }, 50);
+    });
+    ctx.subscriptions.push({ dispose: () => w.close() });
+  } catch (e: any) { log(`cannot watch ${BASE}: ${e.message}`); }
+  stateToConfig();
+
+  // ---- daemon ----
+  const onHealth = (h: Health | null) => {
+    if (!h) return;
+    if (h.voices?.length) voices = h.voices;
+    if (Number.isFinite(h.lastTimings?.firstPieceMs)) { healthFirstMs = h.lastTimings!.firstPieceMs; render(); }
+    for (const e of h.lastErrors ?? []) {
+      if (shownKinds.has(e.kind)) continue;
+      shownKinds.add(e.kind);
+      vscode.window.showWarningMessage(NOTICES[e.kind] ?? `Read Aloud: ${e.kind}. See the log.`, 'Open log').then((b) => { if (b) vscode.commands.executeCommand('readaloud.openLog'); });
+    }
+  };
+  const health = async () => { const r = await post('/health'); if (r?.status === 200) { onHealth(r.json); return true; } return false; };
+  const ensureDaemon = async () => {
+    if (await health()) return true;
+    // never process.execPath: inside an extension that is Code.exe, not Node (fix 1)
+    const nodePath = readState().nodePath;
+    if (!nodePath || !existsSync(nodePath) || !existsSync(P.daemon)) {
+      log(`daemon not started: ${!nodePath ? 'nodePath missing from state.json' : !existsSync(nodePath) ? `nodePath ${nodePath} not found` : `${P.daemon} not found`}`);
+      if (!nodeNoticeShown) { nodeNoticeShown = true; vscode.window.showWarningMessage('Read Aloud can\'t start its voice daemon (Node or the daemon wasn\'t found). Run the installer again.'); }
+      return false;
+    }
+    log(`starting daemon with ${nodePath}`);
+    spawn(nodePath, [P.daemon], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    // the lock holder may still be starting: keep trying for a while
+    for (const t0 = Date.now(); Date.now() - t0 < HEALTH_WAIT_MS;) { await sleep(250); if (await health()) return true; }
+    log('daemon unreachable after start');
+    return false;
+  };
+  const startTimer = setTimeout(() => { ensureDaemon().then(render); }, START_DELAY_MS);
+  const beat = setInterval(() => { health().then(render); }, HEARTBEAT_MS);
+  ctx.subscriptions.push({ dispose: () => { clearTimeout(startTimer); clearInterval(beat); } });
+
+  const notRunning = () => vscode.window.showWarningMessage('Read Aloud: the voice daemon isn\'t running. See the log.', 'Open log').then((b) => { if (b) vscode.commands.executeCommand('readaloud.openLog'); });
+
+  // ---- commands ----
+  const cmd = (id: string, fn: () => unknown) => ctx.subscriptions.push(vscode.commands.registerCommand(id, async () => {
+    try { await fn(); } catch (e: any) { log(`${id}: ${e.stack || e.message}`); }
+  }));
+  cmd('readaloud.toggle', async () => {
+    const on = readState().enabled === false;
+    updateState({ enabled: on });
+    render();
+    if (on) await ensureDaemon();
+    else await post('/stop');
+  });
+  cmd('readaloud.stop', () => post('/stop'));
+  cmd('readaloud.testVoice', async () => {
+    if (!(await ensureDaemon())) return notRunning();
+    if ((await post('/test', {}))?.status !== 200) notRunning();
+  });
+  cmd('readaloud.replayLast', async () => {
+    const r = await post('/replay', {});
+    if (!r) return notRunning();
+    if (r.status !== 200) vscode.window.showInformationMessage('Read Aloud: nothing to replay.');
+  });
+  cmd('readaloud.openLog', async () => {
+    if (!existsSync(P.log)) return vscode.window.showInformationMessage('Read Aloud: no log yet.');
+    await vscode.window.showTextDocument(vscode.Uri.file(P.log), { preview: true });
+  });
+  cmd('readaloud.restartDaemon', async () => {
+    await post('/stop');
+    let pid = 0;
+    try { pid = Number(readFileSync(P.lock, 'utf8')) || 0; } catch {}
+    if (pid) {
+      try { process.kill(pid); } catch {}
+      const alive = () => { try { process.kill(pid, 0); return true; } catch (e: any) { return e.code === 'EPERM'; } };
+      for (const t0 = Date.now(); alive() && Date.now() - t0 < 3000;) await sleep(100);
+      log(`restart: killed daemon ${pid}`);
+    }
+    if (await ensureDaemon()) vscode.window.showInformationMessage('Read Aloud: daemon restarted.');
+    render();
+  });
+  cmd('readaloud.settings', async () => {
+    const st = readState();
+    const which = await vscode.window.showQuickPick([
+      { label: 'Mode', description: st.mode, key: 'mode' },
+      { label: 'Blocks (code, tables, diagrams)', description: st.blocks, key: 'blocks' },
+      { label: 'Voice', description: st.voice, key: 'voice' },
+    ], { placeHolder: 'Read Aloud settings' });
+    if (!which) return;
+    let options: { label: string; description?: string; value: string }[];
+    if (which.key === 'mode') options = [{ label: 'Word for word', value: 'word' }, { label: 'Compact', value: 'compact' }, { label: 'Minimal', value: 'minimal' }];
+    else if (which.key === 'blocks') options = [{ label: 'Point to them', value: 'point' }, { label: 'Summarize', value: 'summarize' }, { label: 'Read out', value: 'readout' }];
+    else {
+      if (!voices.length) await health(); // the live list comes from the daemon
+      const list: string[] = voices.length ? voices : voiceProp.enum;
+      options = list.map((v) => ({ label: v, description: voiceProp.enumDescriptions?.[voiceProp.enum.indexOf(v)], value: v }));
+    }
+    for (const o of options) if (o.value === st[which.key]) o.description = `${o.description ?? ''} (current)`.trim();
+    const pick = await vscode.window.showQuickPick(options, { placeHolder: which.label });
+    if (!pick || pick.value === st[which.key]) return;
+    updateState({ [which.key]: pick.value });
+    render();
+  });
+}
+
+export function deactivate() {}

@@ -1,0 +1,437 @@
+// The Read Aloud daemon: one warm process that owns Kokoro, the player and the Haiku children.
+// createCore() is the policy (sessions, suppress, modes, retries, idle exit) with every side
+// effect injected, so it is unit-tested with fakes; main() wires it to HTTP, the lock file,
+// state.json, Kokoro and ffplay.
+import { appendFileSync, writeFileSync, mkdirSync, watch, unlinkSync, existsSync } from 'node:fs';
+import { createServer } from 'node:http';
+import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { isShortReply, speakable, splitSentences, pointLine, findBlocks } from './lib/text.mjs';
+import { buildSystemPrompt, spokenFromSummary, BLOCK_SUMMARY_PROMPT, blockSummaryInput, parseBlockSummaries } from './summarize.mjs';
+
+export const SUPPRESS_MS = 60000;
+export const IDLE_EXIT_MS = 30 * 60000;
+export const MAX_CHILDREN = 3;
+export const SLOW_NOTICE = 'Summary is slow.';
+export const CHILD_IDLE_MS = 10 * 60000; // a waiting child with no /speak this long is killed
+const TIMEOUTS = { slowNoticeMs: 8000, giveUpMs: 20000, blockWaitMs: 3000, bridgeRoomMs: 700, bridgePollMs: 30 };
+export const BRIDGE_MAX = { compact: 8, minimal: 1 }; // answer sentences read while Haiku thinks (owner 2026-11-30)
+
+// A request must carry the token in state.json; with no token there, nothing is accepted.
+export const authorized = (header, token) => typeof token === 'string' && token.length > 0 && header === token;
+// Resolves to `value` after ms; cancel() clears the timer so none is left pending.
+const delay = (ms, value) => { let t; const p = new Promise((r) => { t = setTimeout(() => r(value), Math.max(0, ms)); }); p.cancel = () => clearTimeout(t); return p; };
+const TIMEOUT = Symbol('timeout');
+class NoTextFailure extends Error {}
+
+const promptKey = (st) => (st.mode === 'minimal' ? 'minimal' : `compact/${st.blocks}`);
+// Compact + readout needs the reply's block list in its system prompt, and word for word only
+// calls Haiku for blocks, so neither can use a child started before the reply exists.
+const preparable = (st) => st.mode === 'minimal' || (st.mode === 'compact' && st.blocks !== 'readout');
+
+// Sentences -> Kokoro pieces of K sentences. A { text, solo } item (a bridge sentence) is always a
+// piece of its own, so waiting for a partner never holds it back.
+function groupPieces(sentences, k) {
+  const sizes = k === '1then2' ? { first: 1, rest: 2 } : { first: Number(k) || 1, rest: Number(k) || 1 };
+  return (async function* () {
+    let buf = [], first = true;
+    for await (const s of sentences) {
+      if (s && typeof s === 'object') { if (buf.length) { yield buf.join(' '); buf = []; } yield s.text; first = false; continue; }
+      buf.push(s);
+      if (buf.length >= (first ? sizes.first : sizes.rest)) { yield buf.join(' '); buf = []; first = false; }
+    }
+    if (buf.length) yield buf.join(' ');
+  })();
+}
+
+const overlap = (a, b) => {
+  const w = (s) => new Set(s.toLowerCase().match(/[a-z0-9']+/g) ?? []);
+  const A = w(a), B = w(b);
+  if (!A.size || !B.size) return 0;
+  let n = 0; for (const x of A) if (B.has(x)) n++;
+  return n / Math.min(A.size, B.size);
+};
+
+export function createCore({ getState, speaker, player, startChild, log = () => {}, now = () => Date.now(), apply = () => {}, onError = () => {}, timeouts = {}, audioAhead = () => ({ ms: 0, queued: 0 }) }) {
+  const { slowNoticeMs, giveUpMs, blockWaitMs, bridgeRoomMs, bridgePollMs } = { ...TIMEOUTS, ...timeouts };
+  const children = new Map(); // session -> { child, key, preparedAt }
+  const suppress = new Map(); // session -> time
+  const active = new Map(); // session -> the child answering the reply being spoken
+  let speaking = null; // { sid, done }
+  const queue = []; // replies waiting their turn in queue mode: { sid, cancelled, finished, release }
+  let lastReply = null, lastTimings = null; // for /replay and /health
+  let last = now();
+  const touch = () => { last = now(); };
+
+  // the child waiting for a session's next reply; the one answering the reply being spoken is left alone
+  const killWaiting = (sid) => { const c = children.get(sid); if (c) { c.child.kill(); children.delete(sid); } };
+  const killActive = (sid) => { const a = active.get(sid); if (a) { a.kill(); active.delete(sid); } };
+  const killChild = (sid) => { killWaiting(sid); killActive(sid); };
+  // a chat turned off with /readaloud off (state.json mutedSessions)
+  const muted = (st, sid) => Object.hasOwn(st.mutedSessions ?? {}, sid);
+  const spawnChild = (sid, systemPrompt, key) => {
+    const child = startChild({ systemPrompt, session: sid });
+    return { child, key };
+  };
+  const childFailed = (e) => {
+    const msg = String(e?.message ?? e);
+    const kind = /auth|login|401|403|credential|unauthori/i.test(msg) ? 'login-expired' : 'haiku-failed';
+    log(`haiku: ${msg}`);
+    onError(kind, msg);
+  };
+  const prepare = (sid, st) => {
+    killWaiting(sid);
+    if (!st.enabled || muted(st, sid) || !preparable(st)) return;
+    // the answering children count toward the cap, but only waiting ones are ever dropped for it
+    while (children.size && children.size + active.size >= MAX_CHILDREN) killWaiting(children.keys().next().value);
+    try { children.set(sid, { ...spawnChild(sid, buildSystemPrompt({ mode: st.mode, blocks: st.blocks }), promptKey(st)), preparedAt: now() }); } catch (e) { childFailed(e); }
+  };
+
+  // Lines from a child, with the "Summary is slow" notice at 8 s and a silent give-up at 20 s,
+  // both counted from clock.t0 (shared with a retry, so the notice is said once per reply). One
+  // next() stays pending across a timeout, so a line that arrives after the notice is not lost.
+  async function* timedLines(child, sid, clock) {
+    const it = child.lines()[Symbol.asyncIterator]();
+    let any = false, pending = null;
+    for (;;) {
+      pending ??= it.next();
+      const wait = any ? null : (clock.noticed ? giveUpMs : slowNoticeMs) - (now() - clock.t0);
+      let r;
+      if (wait === null) r = await pending;
+      else { const d = delay(wait, TIMEOUT); r = await Promise.race([pending, d]); d.cancel(); }
+      if (r === TIMEOUT) {
+        if (!clock.noticed) { clock.noticed = true; yield { notice: SLOW_NOTICE }; continue; }
+        log(`haiku: no text in ${giveUpMs / 1000} s, giving up (session ${sid})`);
+        child.kill();
+        return;
+      }
+      pending = null;
+      if (r.done) return;
+      any = true;
+      yield r.value;
+    }
+  }
+
+  // Sentences for compact / minimal, with one retry when the child fails before any Haiku text.
+  // Only Haiku's own lines count as heard: minimal's closing line and the missing read-out blocks
+  // come after the last line, so a failure before any text is caught before they are spoken.
+  async function* summarySentences(sid, text, st, timing = {}) {
+    const readout = st.mode === 'compact' && st.blocks === 'readout';
+    const blockList = readout ? findBlocks(text) : [];
+    const clock = { t0: now(), noticed: false };
+    let heard = false;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      // a retry leaves alone the waiting child a prompt may have started for the next reply
+      let entry = attempt === 0 ? children.get(sid) : null;
+      if (attempt === 0) children.delete(sid);
+      try {
+        if (!entry || !entry.child.alive() || entry.key !== promptKey(st) || readout) {
+          entry?.child.kill();
+          entry = spawnChild(sid, buildSystemPrompt({ mode: st.mode, blocks: st.blocks, blockList }), promptKey(st));
+        }
+        entry.child.send(text);
+      } catch (e) { entry?.child?.kill?.(); childFailed(e); return; }
+      const { child } = entry;
+      active.set(sid, child);
+      const retryLeft = attempt === 0;
+      async function* lines() {
+        for await (const l of timedLines(child, sid, clock)) {
+          if (!(l && l.notice) && !heard) {
+            heard = true;
+            timing.firstTextAt ??= typeof child.firstTextAt === 'number' ? performance.timeOrigin + child.firstTextAt : now();
+          }
+          yield l;
+        }
+        if (child.error && !heard && retryLeft) throw new NoTextFailure();
+      }
+      try {
+        for await (const s of spokenFromSummary(lines(), { mode: st.mode, blocks: st.blocks, blockList })) yield s;
+      } catch (e) {
+        if (!(e instanceof NoTextFailure)) throw e;
+      } finally {
+        // also runs when playback is stopped or replaced mid-reply: nothing keeps streaming
+        if (active.get(sid) === child) { active.delete(sid); child.kill(); }
+      }
+      if (!child.error) return;
+      childFailed(child.error);
+      if (heard || !retryLeft) return; // never repeat what was already heard
+      log(`haiku: retrying once with a fresh child (session ${sid})`);
+    }
+  }
+
+  async function* wordSentences(sid, text, st) {
+    const segs = speakable(text, { blocks: st.blocks });
+    let summaries = null, child = null;
+    if (st.blocks === 'summarize' && segs.some((s) => s.type === 'block')) {
+      try {
+        ({ child } = spawnChild(sid, BLOCK_SUMMARY_PROMPT, 'blocks'));
+        active.set(sid, child);
+        child.send(blockSummaryInput(segs));
+        const c = child;
+        summaries = (async () => { let all = ''; for await (const l of c.lines()) all += l + '\n'; return parseBlockSummaries(all); })().catch(() => null);
+      } catch (e) { childFailed(e); summaries = null; } // every block falls back to its point marker
+    }
+    try {
+      for (const s of segs) {
+        if (s.type === 'text' || s.text) { yield* splitSentences(s.text); continue; }
+        let got = null;
+        if (summaries) { const d = delay(blockWaitMs, null); got = await Promise.race([summaries, d]); d.cancel(); }
+        yield got?.get(s.index) ?? pointLine(s.block);
+      }
+    } finally {
+      if (child) { if (active.get(sid) === child) active.delete(sid); child.kill(); }
+    }
+  }
+
+  // The bridge (owner 2026-11-30): while Haiku is still thinking, the final answer's own sentences
+  // are read one at a time (each a piece of its own), the next one only when the audio already due
+  // is under bridgeRoomMs, and the summary takes over at the first sentence boundary after it is
+  // ready. Summary sentences that repeat a bridged one are skipped. From the final answer, not an
+  // early note like "Let me look at the file.", when the hook sent it.
+  async function* bridge(final, sentences, max) {
+    const answer = speakable(final, { blocks: 'point' }).filter((x) => x.type === 'text').flatMap((x) => splitSentences(x.text));
+    const it = sentences[Symbol.asyncIterator]();
+    const pending = it.next();
+    let ready = null;
+    pending.then((r) => { ready = r; }, () => { ready = { done: true }; });
+    const room = () => { const x = audioAhead() ?? {}; return (x.ms ?? 0) < bridgeRoomMs && !x.queued; };
+    const bridged = [];
+    for (let i = 0; i < Math.min(max, answer.length); i++) {
+      if (i > 0) {
+        while (ready === null && !room()) { const d = delay(bridgePollMs); await d; }
+        if (ready !== null) break;
+      }
+      bridged.push(answer[i]);
+      yield { text: answer[i], solo: true };
+    }
+    try {
+      for (let r = await pending; !r.done; r = await it.next()) {
+        const t = r.value;
+        if (t === SLOW_NOTICE ? bridged.length > 0 : bridged.some((x) => overlap(t, x) > 0.5)) continue;
+        yield t;
+      }
+    } finally { await it.return?.(); }
+  }
+
+  // Speaks one reply now; t0 is when /speak arrived, at the hook's own time (if it sent one).
+  async function speakNow(sid, text, final, st, t0, at) {
+    apply(st);
+    const timing = { firstTextAt: null, firstSentenceAt: null };
+    let sentences;
+    if (st.shortReplyAsIs !== false && isShortReply(text, st.shortReplyWords)) {
+      killChild(sid);
+      sentences = (function* () { for (const s of speakable(text, { blocks: 'point' })) yield* splitSentences(s.text); })();
+    } else if (st.mode === 'word') {
+      killChild(sid);
+      sentences = wordSentences(sid, text, st);
+    } else {
+      sentences = summarySentences(sid, text, st, timing);
+      if (st.leadIn) sentences = bridge(final || text, sentences, BRIDGE_MAX[st.mode] ?? BRIDGE_MAX.compact);
+    }
+    const src = sentences;
+    sentences = (async function* () { for await (const s of src) { timing.firstSentenceAt ??= now(); yield s; } })();
+    let firstWrite = null;
+    const me = { sid };
+    me.done = speaker.speak(groupPieces(sentences, st.pieceSentences), { onPiece: () => { firstWrite ??= now(); } });
+    speaking = me;
+    const r = await me.done;
+    if (speaking === me) speaking = null;
+    const end = now();
+    // each time is ms after the hook received the reply (after /speak when the hook sent no time)
+    const from = Number.isFinite(at) ? at : t0;
+    const rel = (x) => (x === null || x === undefined ? null : Math.round(x - from));
+    const first = firstWrite === null ? null : firstWrite - t0;
+    const pieces = r?.pieces?.length ?? 0;
+    lastTimings = {
+      firstPieceMs: first === null ? null : Math.round(first), pieces, at: new Date(end).toISOString(),
+      hookAt: Number.isFinite(at) ? new Date(at).toISOString() : null,
+      speakMs: rel(t0), haikuFirstTextMs: rel(timing.firstTextAt), firstSentenceMs: rel(timing.firstSentenceAt), firstWriteMs: rel(firstWrite), totalMs: rel(end),
+    };
+    const f = (x) => (x === null ? '-' : x);
+    log(`spoke session ${sid}: mode=${st.mode} blocks=${st.blocks} pieces=${pieces} firstPieceMs=${f(lastTimings.firstPieceMs)} ` +
+      `hook=${lastTimings.hookAt ?? '-'} speak=+${f(lastTimings.speakMs)} haikuFirstText=+${f(lastTimings.haikuFirstTextMs)} ` +
+      `firstSentence=+${f(lastTimings.firstSentenceMs)} firstWrite=+${f(lastTimings.firstWriteMs)} total=+${f(lastTimings.totalMs)}${r?.stopped ? ' (stopped)' : ''}`);
+    return { firstPieceMs: first, pieces };
+  }
+
+  const core = {
+    get children() { return children; },
+    get lastTimings() { return lastTimings; },
+    // speaks the last reply again (Replay last in the extension); null when there is none
+    replay: () => (lastReply ? core.speak({ ...lastReply, session_id: `${lastReply.session_id}#replay` }) : null),
+    heartbeat: touch,
+    idleExpired: () => now() - last > IDLE_EXIT_MS,
+    expireChildren() {
+      for (const [sid, c] of children) if (now() - c.preparedAt > CHILD_IDLE_MS) { log(`haiku: waiting child unused for 10 min, killed (session ${sid})`); killWaiting(sid); }
+    },
+
+    async prompt({ session_id: sid, isReadaloud = false } = {}) {
+      touch();
+      const st = getState();
+      if (st.stopOnType !== false) {
+        for (const q of queue) if (q.sid === sid) q.cancelled = true;
+        if (speaking && speaking.sid === sid) { speaking = null; killActive(sid); await speaker.stop(); }
+      }
+      if (isReadaloud) suppress.set(sid, now());
+      if (st.enabled && !muted(st, sid)) player?.prepare?.();
+      prepare(sid, st);
+    },
+
+    // starts a session's Haiku child (and the spare player) without stopping anything
+    prepareOnly({ session_id: sid } = {}) {
+      touch();
+      const st = getState();
+      if (!st.enabled) return;
+      player?.prepare?.();
+      prepare(sid, st);
+    },
+
+    // with a session_id, stops only that session's speech, queued replies and children
+    async stop({ session_id: sid } = {}) {
+      touch();
+      if (sid !== undefined) {
+        for (const q of queue) if (q.sid === sid) q.cancelled = true;
+        killChild(sid);
+        if (speaking && speaking.sid === sid) { speaking = null; await speaker.stop(); }
+        return;
+      }
+      speaking = null;
+      for (const q of queue) q.cancelled = true;
+      for (const sid of new Set([...children.keys(), ...active.keys()])) killChild(sid);
+      await speaker.stop();
+    },
+
+    // state.json changed: turning off (everywhere, or for a chat) also silences what is playing now
+    async settingsChanged(st) {
+      if (!st.enabled) { if (speaking || queue.length || children.size || active.size) await core.stop(); return; }
+      for (const sid of Object.keys(st.mutedSessions ?? {})) {
+        if (speaking?.sid === sid || children.has(sid) || active.has(sid) || queue.some((q) => q.sid === sid)) await core.stop({ session_id: sid });
+      }
+    },
+
+    async speak({ session_id: sid, text, final = null, headless = false, at = null } = {}) {
+      touch();
+      const t0 = now();
+      const st = getState();
+      if (headless) { killChild(sid); log(`skipped: headless (session ${sid})`); return { skipped: 'headless' }; }
+      if (!st.enabled) { killWaiting(sid); log(`dropped: disabled (session ${sid})`); return { skipped: 'disabled' }; }
+      if (muted(st, sid)) { killWaiting(sid); log(`dropped: off for this chat (session ${sid})`); return { skipped: 'muted' }; }
+      const sup = suppress.get(sid);
+      if (sup !== undefined) {
+        suppress.delete(sid);
+        if (now() - sup <= SUPPRESS_MS) { killWaiting(sid); log(`dropped: /readaloud reply (session ${sid})`); return { skipped: 'suppressed' }; }
+      }
+      if (!String(text ?? '').trim()) { killWaiting(sid); return { skipped: 'empty' }; }
+      lastReply = { session_id: sid, text, final };
+
+      if (st.newReply === 'queue' && (speaking || queue.length)) {
+        // waits behind the reply playing and every reply queued before it, one at a time
+        const entry = { sid, cancelled: false };
+        entry.finished = new Promise((r) => (entry.release = r));
+        const before = queue.length ? queue.at(-1).finished : speaking.done;
+        queue.push(entry);
+        await before?.catch(() => {});
+        queue.splice(queue.indexOf(entry), 1);
+        if (entry.cancelled) { entry.release(); log(`dropped: queued reply cancelled (session ${sid})`); return { skipped: 'cancelled' }; }
+        try { return await speakNow(sid, text, final, st, t0, at); } finally { entry.release(); }
+      }
+      if (speaking) { killActive(speaking.sid); speaking = null; await speaker.stop(); }
+      return speakNow(sid, text, final, st, t0, at);
+    },
+  };
+  return core;
+}
+
+// ---------- the real process ----------
+
+export async function readBody(req) {
+  req.setEncoding('utf8'); // a character split across chunks stays whole
+  let body = '';
+  for await (const c of req) body += c;
+  return body;
+}
+
+async function main() {
+  const { paths, createStateStore, writeAtomic } = await import('./lib/state.mjs');
+  const { takeLock, releaseLock } = await import('./lib/lock.mjs');
+  const P = paths();
+  mkdirSync(P.base, { recursive: true });
+  const log = (m) => { try { appendFileSync(P.log, `${new Date().toISOString()} ${m}\n`); } catch {} };
+  if (!takeLock(P.lock)) process.exit(0); // another daemon is running or starting
+
+  const store = createStateStore({ file: P.state, log });
+  if (!store.get().token) store.update({ token: randomBytes(16).toString('hex') });
+  // settings apply from the next sentence, not the next reply (M8, M15)
+  let apply = () => {};
+  let onSettings = () => {};
+  try { watch(P.state, () => { store.reload(); apply(store.get()); onSettings(store.get()); }); } catch {}
+  const errors = [];
+  const onError = (kind, msg) => { errors.push({ kind, at: new Date().toISOString(), msg: String(msg).slice(0, 200) }); if (errors.length > 20) errors.shift(); };
+
+  const { createPlayer, ffplaySink } = await import('./player.mjs');
+  const player = createPlayer({ makeSink: () => ffplaySink({ onError: (e) => { log(`player: ${e.message}`); if (e.code === 'ENOENT') onError('ffplay-missing', e.message); } }) });
+  const { loadKokoro, createSpeaker } = await import('./speak.mjs');
+  const { startChild } = await import('./summarize.mjs');
+  const { resolveClaude } = await import('./lib/claude-path.mjs');
+
+  let tts = null, loading = null, speaker = null;
+  const modelDir = process.env.READALOUD_MODEL_DIR || `${P.base}/models`;
+  const load = () => (loading ??= loadKokoro({ modelDir }).then((t) => { tts = t; speaker = createSpeaker({ tts, player, log }); apply(store.get()); log(`kokoro loaded (throttling opt-out: ${t.throttlingOptOut})`); return t; })
+    .catch((e) => { log(`kokoro load failed: ${e.message}`); onError('model-broken', e.message); loading = null; throw e; }));
+
+  const lazySpeaker = {
+    speak: async (pieces, o) => { await load(); return speaker.speak(pieces, o); },
+    stop: async () => (speaker ? speaker.stop() : player.stop()),
+  };
+  apply = (st) => {
+    player.pauseMs = st.pauseMs;
+    if (speaker) Object.assign(speaker, { voice: st.voice, speed: st.speed, volume: (st.volume ?? 100) / 100, trim: st.trim, keepEndMs: st.keepEndMs });
+  };
+  const core = createCore({
+    getState: () => store.reload(),
+    speaker: lazySpeaker, player, log, apply: (st) => apply(st), onError,
+    audioAhead: () => ({ ms: player.bufferedMs(), queued: speaker?.queued ?? 0 }),
+    startChild: ({ systemPrompt }) => {
+      const st = store.get();
+      const claudePath = resolveClaude({ stored: st.claudePath });
+      if (!claudePath) throw new Error('claude binary not found');
+      return startChild({ claudePath, systemPrompt });
+    },
+  });
+
+  onSettings = (st) => core.settingsChanged(st).catch((e) => log(`settings: ${e.message}`));
+
+  const server = createServer(async (req, res) => {
+    const send = (code, body) => { res.writeHead(code, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    if (!authorized(req.headers['x-readaloud-token'], store.get().token)) return send(403, { error: 'token' });
+    const body = await readBody(req);
+    let j = {};
+    try { j = body ? JSON.parse(body) : {}; } catch { return send(400, { error: 'json' }); }
+    const url = req.url.split('?')[0];
+    try {
+      if (url === '/health') { core.heartbeat(); return send(200, { ok: true, loaded: !!tts, pid: process.pid, lastTimings: core.lastTimings, lastErrors: errors, voices: tts ? Object.keys(tts.voices) : [] }); }
+      if (url === '/prompt') { send(200, { ok: true }); return core.prompt(j); }
+      if (url === '/stop') { send(200, { ok: true }); return core.stop(j); }
+      if (url === '/prepare') { send(200, { ok: true }); return core.prepareOnly(j); }
+      if (url === '/speak') { send(200, { ok: true }); return core.speak(j); }
+      if (url === '/replay') { const p = core.replay(); if (!p) return send(404, { error: 'nothing to replay' }); send(200, { ok: true }); return p; }
+      if (url === '/test') { send(200, { ok: true }); return core.speak({ session_id: 'test', text: j.text || 'Read Aloud is working. This is the Heart voice at the speed you chose.' }); }
+      send(404, { error: 'unknown' });
+    } catch (e) { log(`request ${url}: ${e.stack || e.message}`); }
+  });
+  server.listen(0, '127.0.0.1', () => {
+    writeFileSync(P.port, String(server.address().port));
+    log(`daemon ${process.pid} listening on ${server.address().port}`);
+    load().catch(() => {});
+  });
+
+  const exit = () => { try { unlinkSync(P.port); } catch {} releaseLock(P.lock); process.exit(0); };
+  setInterval(async () => { if (core.idleExpired()) { log('idle 30 min, exiting'); await player.close().catch(() => {}); exit(); } }, 60000).unref();
+  setInterval(() => { core.expireChildren(); player.closeIdle().catch(() => {}); }, 30000).unref();
+  process.on('SIGTERM', exit);
+  process.on('SIGINT', exit);
+  process.on('uncaughtException', (e) => log(`uncaught: ${e.stack || e.message}`));
+  process.on('unhandledRejection', (e) => log(`unhandled: ${e?.stack || e}`));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main();

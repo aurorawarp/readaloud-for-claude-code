@@ -1,0 +1,6 @@
+src/**/*.ts
+test/**
+scripts/**
+tsconfig.json
+node_modules/**
+!node_modules/.package-lock.json

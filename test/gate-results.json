@@ -1,0 +1,53 @@
+{
+  "measuredAt": "2026-11-29T20:46:38.098Z",
+  "turns": [
+    "turn-plan.md (17824 chars)",
+    "turn-session-1.md (6331 chars)",
+    "turn-session-2.md (3825 chars)"
+  ],
+  "haikuFirstTextMs": {
+    "median": 3341,
+    "p90": 4515
+  },
+  "table": [
+    {
+      "k": "1",
+      "runs": 15,
+      "medianFirstAudioMs": 4085,
+      "p90FirstAudioMs": 5133,
+      "dryGaps": 0,
+      "dryMs": 0,
+      "maxGapMs": 0
+    },
+    {
+      "k": "2",
+      "runs": 15,
+      "medianFirstAudioMs": 5061,
+      "p90FirstAudioMs": 5961,
+      "dryGaps": 0,
+      "dryMs": 0,
+      "maxGapMs": 0
+    },
+    {
+      "k": "3",
+      "runs": 15,
+      "medianFirstAudioMs": 5819,
+      "p90FirstAudioMs": 6865,
+      "dryGaps": 0,
+      "dryMs": 0,
+      "maxGapMs": 0
+    },
+    {
+      "k": "1then2",
+      "runs": 15,
+      "medianFirstAudioMs": 4085,
+      "p90FirstAudioMs": 5133,
+      "dryGaps": 0,
+      "dryMs": 0,
+      "maxGapMs": 0
+    }
+  ],
+  "chosen": "1then2",
+  "reason": "no queue-dry gap; lowest median first audio within 50 ms (ties go to 1then2, then 2, 3, 1: longer pieces join more naturally)",
+  "overBudget": true
+}
