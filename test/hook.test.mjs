@@ -91,10 +91,12 @@ test('the hooks send the chat\'s folder; prompt also sends the start of the mess
     p.stdin.end(JSON.stringify(input));
   });
   const long = 'Please fix the parser bug in the tokenizer\nand then run every test in the repo again';
-  await run('prompt', { session_id: 's', cwd: 'C:\\work\\web', prompt: long });
+  await run('prompt', { session_id: 's', cwd: 'C:\\work\\web', transcript_path: join(home, 'none.jsonl'), prompt: long });
   await run('stop', { session_id: 's', cwd: 'C:\\work\\web', transcript_path: join(home, 'none.jsonl'), last_assistant_message: 'Done.' });
   server.close();
   assert.equal(got['/prompt'].cwd, 'C:\\work\\web');
   assert.equal(got['/prompt'].title, 'Please fix the parser bug in the tokenizer and then run', 'cut at a whole word');
   assert.equal(got['/speak'].cwd, 'C:\\work\\web');
+  assert.equal(got['/prompt'].transcript, join(home, 'none.jsonl'), 'the chat log, so the button can find the chat by its tab title');
+  assert.equal(got['/speak'].transcript, join(home, 'none.jsonl'));
 });

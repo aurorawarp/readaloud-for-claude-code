@@ -8,7 +8,7 @@ The voice runs on your PC. Only the reply text goes to Claude Haiku, through you
 
 ## How it works
 
-![How Read Aloud works, step by step: 1 Claude replies, 2 a hook hands the reply over, then inside Read Aloud on your PC 3 clean up, 4 summarize with Claude Haiku over the internet (ready in 2 to 4 seconds), 5 quick start reads the answer's first sentences meanwhile (first words in about 0.3 seconds), 6 Kokoro makes the voice, and 7 you hear it.](docs/ra-pipeline.png)
+![How Read Aloud works, step by step: 1 Claude replies, 2 a hook hands the reply over, then inside Read Aloud on your PC 3 clean up, 4 summarize with Claude Haiku over the internet (ready in 2 to 4 seconds), 5 quick start reads the answer's first sentences meanwhile (first words in about 0.3 seconds), 6 Kokoro makes the voice, and 7 you hear it.](docs/ra-pipeline-2.png)
 
 More detail, including every part and what it does: [docs/architecture.html](docs/architecture.html).
 
@@ -24,7 +24,7 @@ Not an official Anthropic product.
 
 A separate **Blocks** setting decides how code, tables and diagrams are spoken: *point* (just announce them), *summarize* (say what they show; the default) or *read out* (row by row, line by line). Short replies (under 40 words, no blocks) are read as they are.
 
-Turn it on or off at three levels: **this chat**, **this window** or **everywhere**, from the 🔊 menu in VS Code's status bar. In any chat, `/readaloud off` turns off that chat and `/readaloud off all` turns off everywhere (`on` and `on all` undo them). `/readaloud stop | word | compact | minimal` stop the speech or change the mode, and **Read Aloud** in VS Code Settings has the rest (voice, speed, volume, pause between sentences, silence trim and more).
+Every chat has its own on/off switch: click 🔊 in VS Code's status bar to turn **the chat tab you're looking at** on or off, or type `/readaloud off` in a chat (`on` turns it back). Other chats and windows are never affected. `/readaloud off all` turns it off everywhere, and a click on 🔇 turns it back on. `/readaloud stop | word | compact | minimal` stop the speech or change the mode, and **Read Aloud** in VS Code Settings has the rest (voice, speed, volume, pause between sentences, silence trim and more).
 
 ## Install
 

@@ -72,10 +72,10 @@ async function run(kind) {
   if (kind === 'stop') {
     const t = turnText(readTranscript(input.transcript_path), input.last_assistant_message);
     if (!(await ensureDaemon())) return;
-    await post('/speak', { session_id: input.session_id, cwd: input.cwd, text: t.text, final: t.pieces.at(-1) ?? '', headless: t.headless, at });
+    await post('/speak', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, text: t.text, final: t.pieces.at(-1) ?? '', headless: t.headless, at });
   } else if (kind === 'prompt') {
     if (!(await ensureDaemon())) return;
-    await post('/prompt', { session_id: input.session_id, cwd: input.cwd, title: titleOf(input.prompt), isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });
+    await post('/prompt', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, title: titleOf(input.prompt), isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });
   } else {
     log(`hook: unknown kind ${kind}`);
   }

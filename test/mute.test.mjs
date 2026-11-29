@@ -169,12 +169,13 @@ test('window off: chats in that folder are not spoken; the match ignores case an
 
 test('window off while its chat speaks stops it; chats() lists each chat with its folder and last message, newest first', async () => {
   const { c, st, speaker } = core();
-  await c.prompt({ session_id: 'a', cwd: 'C:/x', title: 'fix the parser bug' });
+  await c.prompt({ session_id: 'a', cwd: 'C:/x', title: 'fix the parser bug', transcript: 'C:/logs/a.jsonl' });
   await new Promise((r) => setTimeout(r, 5));
   await c.prompt({ session_id: 'b', cwd: 'C:/y', title: 'add a test' });
   const list = c.chats();
   assert.deepEqual(list.map((x) => [x.session_id, x.cwd, x.title]), [['b', 'C:/y', 'add a test'], ['a', 'C:/x', 'fix the parser bug']]);
   assert.ok(list[0].lastPromptAt >= list[1].lastPromptAt);
+  assert.equal(list[1].transcript, 'C:/logs/a.jsonl', 'the chat log path is kept for the button');
   const p = c.speak({ session_id: 'a', text: TEXT });
   await new Promise((r) => setTimeout(r, 60));
   st.mutedFolders = { 'C:/y': 'x' };

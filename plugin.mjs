@@ -12,9 +12,21 @@ import { takeLock, releaseLock } from './lib/lock.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const RETRY_MS = 10 * 60000; // after a failed setup, wait this long before trying again
 
+// -1, 0 or 1, comparing "1.10.0" with "1.9.0" as numbers
+const cmp = (a, b) => {
+  const x = a.split('.').map(Number), y = b.split('.').map(Number);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0) ? -1 : 1;
+  return 0;
+};
+
+// Set up when nothing is installed, when it was a manual install (its own hooks would run twice),
+// or when the install is older. Never when it is newer: a chat opened before an update still runs
+// the old plugin, and must not put the old runtime back.
 export function needsSetup({ base, version }) {
   try {
-    return readFileSync(join(base, 'version'), 'utf8').trim() !== `${version} plugin` || !existsSync(join(base, 'hook.mjs')) || !existsSync(join(base, 'state.json'));
+    if (!existsSync(join(base, 'hook.mjs')) || !existsSync(join(base, 'state.json'))) return true;
+    const [installed, mode] = readFileSync(join(base, 'version'), 'utf8').trim().split(/\s+/);
+    return mode !== 'plugin' || cmp(installed, version) < 0;
   } catch { return true; }
 }
 

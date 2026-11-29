@@ -6,12 +6,16 @@ import { appendFileSync, writeFileSync, mkdirSync, watch, unlinkSync, existsSync
 import { createServer } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { isShortReply, speakable, splitSentences, pointLine, findBlocks } from './lib/text.mjs';
 import { buildSystemPrompt, spokenFromSummary, BLOCK_SUMMARY_PROMPT, blockSummaryInput, parseBlockSummaries } from './summarize.mjs';
 
 export const SUPPRESS_MS = 60000;
 export const IDLE_EXIT_MS = 30 * 60000;
 export const MAX_CHILDREN = 3;
+// The voice failed to load. While setup is replacing the packages that is expected, and a loaded
+// module stays broken in this process, so the daemon exits and the next request starts a fresh one.
+export const loadFailure = ({ setupRunning }) => (setupRunning ? 'exit' : 'report');
 const MAX_CHATS = 50; // chats remembered for the menu and the window level
 export const SLOW_NOTICE = 'Summary is slow.';
 export const CHILD_IDLE_MS = 10 * 60000; // a waiting child with no /speak this long is killed
@@ -69,12 +73,12 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
   const killActive = (sid) => { const a = active.get(sid); if (a) { a.kill(); active.delete(sid); } };
   const killChild = (sid) => { killWaiting(sid); killActive(sid); };
   // each chat's folder and the start of its last message, for the window level and the menu
-  const chatInfo = new Map(); // session -> { cwd, title, lastPromptAt }
-  const noteChat = (sid, { cwd, title } = {}, prompted = false) => {
-    if (sid === undefined || (!cwd && !title && !prompted)) return;
+  const chatInfo = new Map(); // session -> { cwd, title, transcript, lastPromptAt }
+  const noteChat = (sid, { cwd, title, transcript } = {}, prompted = false) => {
+    if (sid === undefined || (!cwd && !title && !transcript && !prompted)) return;
     const prev = chatInfo.get(sid) ?? {};
     chatInfo.delete(sid); // re-inserted last, so the oldest is first to go past MAX_CHATS
-    chatInfo.set(sid, { cwd: cwd ?? prev.cwd, title: title ?? prev.title, lastPromptAt: prompted ? now() : prev.lastPromptAt ?? 0 });
+    chatInfo.set(sid, { cwd: cwd ?? prev.cwd, title: title ?? prev.title, transcript: transcript ?? prev.transcript, lastPromptAt: prompted ? now() : prev.lastPromptAt ?? 0 });
     while (chatInfo.size > MAX_CHATS) chatInfo.delete(chatInfo.keys().next().value);
   };
   const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
@@ -280,9 +284,9 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
 
     chats: () => [...chatInfo].map(([session_id, v]) => ({ session_id, ...v })).sort((a, b) => b.lastPromptAt - a.lastPromptAt),
 
-    async prompt({ session_id: sid, isReadaloud = false, cwd, title } = {}) {
+    async prompt({ session_id: sid, isReadaloud = false, cwd, title, transcript } = {}) {
       touch();
-      noteChat(sid, { cwd, title }, true);
+      noteChat(sid, { cwd, title, transcript }, true);
       const st = getState();
       if (st.stopOnType !== false) {
         for (const q of queue) if (q.sid === sid) q.cancelled = true;
@@ -324,9 +328,9 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
       for (const sid of busy) if (muted(st, sid)) await core.stop({ session_id: sid });
     },
 
-    async speak({ session_id: sid, text, final = null, headless = false, at = null, cwd } = {}) {
+    async speak({ session_id: sid, text, final = null, headless = false, at = null, cwd, transcript } = {}) {
       touch();
-      noteChat(sid, { cwd });
+      noteChat(sid, { cwd, transcript });
       const t0 = now();
       const st = getState();
       if (headless) { killChild(sid); log(`skipped: headless (session ${sid})`); return { skipped: 'headless' }; }
@@ -393,7 +397,13 @@ async function main() {
   let tts = null, loading = null, speaker = null;
   const modelDir = process.env.READALOUD_MODEL_DIR || `${P.base}/models`;
   const load = () => (loading ??= loadKokoro({ modelDir }).then((t) => { tts = t; speaker = createSpeaker({ tts, player, log }); apply(store.get()); log(`kokoro loaded (throttling opt-out: ${t.throttlingOptOut})`); return t; })
-    .catch((e) => { log(`kokoro load failed: ${e.message}`); onError('model-broken', e.message); loading = null; throw e; }));
+    .catch((e) => {
+      if (loadFailure({ setupRunning: existsSync(join(P.base, 'setup.lock')) }) === 'exit') {
+        log('kokoro load failed while setup is running; exiting so the next request starts a fresh daemon');
+        exit();
+      }
+      log(`kokoro load failed: ${e.message}`); onError('model-broken', e.message); loading = null; throw e;
+    }));
 
   const lazySpeaker = {
     speak: async (pieces, o) => { await load(); return speaker.speak(pieces, o); },

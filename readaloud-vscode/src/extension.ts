@@ -10,13 +10,12 @@ import { pathToFileURL } from 'node:url';
 
 type State = Record<string, any>;
 type Health = { ok: boolean; loaded: boolean; pid: number; lastTimings?: { firstPieceMs: number | null } | null; lastErrors?: { kind: string; at: string; msg?: string }[]; voices?: string[]; chats?: Chat[] };
-type Chat = { session_id: string; cwd?: string; title?: string; lastPromptAt?: number };
-type Ctx = { chat: Chat | null; folders: string[]; folderNames: string[] };
+type Chat = { session_id: string; cwd?: string; title?: string; transcript?: string; aiTitle?: string | null; lastPromptAt?: number };
 type Controls = {
-  currentChat(chats: Chat[], folders: string[]): Chat | null;
-  applyChoice(choice: string, st: State, ctx: Partial<Ctx>): State | null;
-  menuItems(st: State, ctx: Ctx): { choice: string; label: string; description: string }[];
-  icon(st: State, ctx: Ctx): string;
+  titleFromTranscript(text: string): string | null;
+  chatForTab(chats: Chat[], label: string | null, folders: string[]): Chat | null;
+  toggleChat(st: State, chat: Chat | null): State | null;
+  icon(st: State, chat: Chat | null): string;
 };
 type Mirror = {
   mirrorKeys(pkg: unknown): string[];
@@ -104,10 +103,35 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const M: Mirror = await import(pathToFileURL(join(__dirname, '..', 'src', 'mirror.mjs')).href);
   const C: Controls = await import(pathToFileURL(join(__dirname, '..', 'src', 'controls.mjs')).href);
   let chats: Chat[] = [];
-  const here = (): Ctx => {
-    const ws = vscode.workspace.workspaceFolders ?? [];
-    const folders = ws.map((f) => f.uri.fsPath);
-    return { folders, folderNames: ws.map((f) => f.name), chat: C.currentChat(chats, folders) };
+  // each chat's tab title, read from the end of its log (cached by size, so unchanged logs aren't reread)
+  const titleCache = new Map<string, { size: number; title: string | null }>();
+  const titleOf = (file?: string): string | null => {
+    if (!file) return null;
+    try {
+      const fd = openSync(file, 'r');
+      try {
+        const size = fstatSync(fd).size, hit = titleCache.get(file);
+        if (hit && hit.size === size) return hit.title;
+        let title: string | null = null;
+        for (const len of [Math.min(size, 262144), size]) { // the tail first, the whole log only if needed
+          const buf = Buffer.alloc(len);
+          readSync(fd, buf, 0, len, size - len);
+          if ((title = C.titleFromTranscript(buf.toString('utf8')))) break;
+          if (len === size) break;
+        }
+        titleCache.set(file, { size, title });
+        return title;
+      } finally { closeSync(fd); }
+    } catch { return null; }
+  };
+  // the chat tab in view; when focus is elsewhere, the last chat tab seen in this window
+  let lastChatLabel: string | null = null;
+  const inView = (): Chat | null => {
+    for (const c of chats) c.aiTitle = titleOf(c.transcript);
+    const label = vscode.window.tabGroups.activeTabGroup.activeTab?.label ?? null;
+    if (label && chats.some((c) => c.aiTitle === label)) lastChatLabel = label;
+    const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
+    return C.chatForTab(chats, lastChatLabel, folders);
   };
   const pkg = ctx.extension.packageJSON;
   const KEYS = M.mirrorKeys(pkg);
@@ -118,14 +142,16 @@ export async function activate(ctx: vscode.ExtensionContext) {
   log('activated');
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  item.command = 'readaloud.menu';
+  item.command = 'readaloud.toggleChat';
   const render = () => {
-    const st = lastGood, fw = lastFirstWord(), icon = C.icon(st, here());
-    item.text = icon;
-    const now = st.enabled === false ? 'off everywhere' : icon === '🔇' ? 'off in this window' : icon === '🔈' ? 'off for this chat' : 'on';
-    item.tooltip = `Read Aloud: ${now} · mode ${st.mode ?? 'compact'}${fw ? ` · last first word ${fw}` : ''}\nClick to turn it on or off for this chat, this window or everywhere`;
+    const st = lastGood, fw = lastFirstWord(), chat = inView();
+    item.text = C.icon(st, chat);
+    const name = chat ? `"${chat.aiTitle || chat.title || 'this chat'}"` : 'no chat yet';
+    const now = st.enabled === false ? 'off everywhere (click to turn on)' : item.text === '🔇' ? `off for ${name}` : `on for ${name}`;
+    item.tooltip = `Read Aloud: ${now} · mode ${st.mode ?? 'compact'}${fw ? ` · last first word ${fw}` : ''}\nClick to turn this chat on or off`;
   };
   readState(); render(); item.show();
+  ctx.subscriptions.push(vscode.window.tabGroups.onDidChangeTabs(() => render()), vscode.window.tabGroups.onDidChangeTabGroups(() => render()));
   ctx.subscriptions.push(item);
 
   // ---- mirror ----
@@ -210,18 +236,13 @@ export async function activate(ctx: vscode.ExtensionContext) {
     if (on) await ensureDaemon();
     else await post('/stop');
   });
-  cmd('readaloud.menu', async () => {
-    await health(); // the newest chats, so "this chat" is the one just typed in
-    const ctxNow = here();
-    const pick = await vscode.window.showQuickPick(C.menuItems(readState(), ctxNow), { placeHolder: 'Read Aloud' });
-    if (!pick) return;
-    if (pick.choice === 'stop') { await post('/stop'); return; }
-    const patch = C.applyChoice(pick.choice, readState(), ctxNow);
-    if (!patch) { vscode.window.showInformationMessage(`Read Aloud: ${pick.description}.`); return; }
+  cmd('readaloud.toggleChat', async () => {
+    await health(); // the newest chats, so a chat started a moment ago is found
+    const patch = C.toggleChat(readState(), inView());
+    if (!patch) { vscode.window.showInformationMessage('Read Aloud: send a message in a Claude chat first, then click to turn that chat on or off.'); return; }
     updateState(patch);
     render();
     if (patch.enabled === true) await ensureDaemon();
-    if (patch.enabled === false) await post('/stop');
   });
   cmd('readaloud.stop', () => post('/stop'));
   cmd('readaloud.testVoice', async () => {

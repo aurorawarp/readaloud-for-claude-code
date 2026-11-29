@@ -83,7 +83,7 @@
 
   <h2>Step by step</h2>
   <figure>
-    <img src="ra-pipeline.png" alt="1 Claude replies, 2 a hook hands the reply over, then inside Read Aloud 3 clean up, 4 summarize with Claude Haiku over the internet, 5 quick start reads the answer's first sentences while the summary is written, 6 Kokoro makes the voice, 7 you hear it." style="width:100%;height:auto;display:block;border-radius:8px">
+    <img src="ra-pipeline-2.png" alt="1 Claude replies, 2 a hook hands the reply over, then inside Read Aloud 3 clean up, 4 summarize with Claude Haiku over the internet, 5 quick start reads the answer's first sentences while the summary is written, 6 Kokoro makes the voice, 7 you hear it." style="width:100%;height:auto;display:block;border-radius:8px">
     <figcaption>Steps 3 to 6 run in one small background process on your PC, shared by every chat. Only the reply text goes over the internet, to Claude Haiku, through your own Claude Code login.</figcaption>
   </figure>
 
@@ -99,7 +99,7 @@
     <tr><td>Player</td><td><code>player.mjs</code></td><td>One ffplay stream per reply, so there is no click or delay between sentences. Opened when you send a prompt, closed when idle.</td></tr>
     <tr><td>Settings</td><td><code>lib/state.mjs</code></td><td>The one settings file, <code>~/.claude/readaloud/state.json</code>, with safe one-field writes.</td></tr>
     <tr><td>Command</td><td><code>toggle.mjs</code></td><td><code>/readaloud on | off | on all | off all | stop | word | compact | minimal</code>. On and off apply to the chat you type them in; <code>all</code> means every chat.</td></tr>
-    <tr><td>Extension</td><td><code>readaloud-vscode/</code></td><td>The 🔊 menu (on or off for this chat, this window or everywhere), every setting in VS Code's Settings, test voice, replay, open log.</td></tr>
+    <tr><td>Extension</td><td><code>readaloud-vscode/</code></td><td>The 🔊 button (on or off for the chat tab in view), every setting in VS Code's Settings, test voice, replay, open log.</td></tr>
     <tr><td>Installer</td><td><code>install.mjs</code></td><td>Copies the runtime to <code>~/.claude/readaloud</code>, adds the two hooks to Claude Code's settings after a backup, writes <code>/readaloud</code>, downloads and checks the voice model. <code>--uninstall</code> removes only what it added.</td></tr>
   </table>
   </div>
