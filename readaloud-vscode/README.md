@@ -10,7 +10,7 @@ This extension is the control panel: a 🔊 button in the status bar that turns 
 2. In Claude Code, run:
 
    ```
-   /plugin install readaloud --marketplace absimaldata/readaloud-for-claude-code
+   /plugin install readaloud --marketplace aurorawarp/readaloud-for-claude-code
    ```
 
    The voice model (about 326 MB) downloads once in the background.
@@ -31,4 +31,4 @@ The icon follows the chat tab in view: 🔊 on, 🔇 off. Each chat has its own 
 
 The voice runs on your PC. The reply text goes to Claude Haiku through your own Claude Code login, and nowhere else.
 
-More: [github.com/absimaldata/readaloud-for-claude-code](https://github.com/absimaldata/readaloud-for-claude-code). Not an official Anthropic product.
+More: [github.com/aurorawarp/readaloud-for-claude-code](https://github.com/aurorawarp/readaloud-for-claude-code). Not an official Anthropic product.

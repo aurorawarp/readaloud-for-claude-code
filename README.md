@@ -33,15 +33,15 @@ Needs [Node.js](https://nodejs.org) 24+, [FFmpeg](https://ffmpeg.org) (`ffplay` 
 **In Claude Code, one line:**
 
 ```
-/plugin install readaloud --marketplace absimaldata/readaloud-for-claude-code
+/plugin install readaloud --marketplace aurorawarp/readaloud-for-claude-code
 ```
 
-On older Claude Code: `/plugin marketplace add absimaldata/readaloud-for-claude-code`, then `/plugin install readaloud@readaloud`.
+On older Claude Code: `/plugin marketplace add aurorawarp/readaloud-for-claude-code`, then `/plugin install readaloud@readaloud`.
 
 **In the VS Code chat panel** (where `/plugin` isn't available), run this in a terminal instead:
 
 ```
-claude plugin marketplace add absimaldata/readaloud-for-claude-code
+claude plugin marketplace add aurorawarp/readaloud-for-claude-code
 claude plugin install readaloud@readaloud
 ```
 

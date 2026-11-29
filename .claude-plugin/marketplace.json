@@ -1,7 +1,7 @@
 {
   "name": "readaloud",
   "description": "Read Aloud for Claude Code",
-  "owner": { "name": "absimaldata" },
+  "owner": { "name": "aurorawarp" },
   "plugins": [
     {
       "name": "readaloud",

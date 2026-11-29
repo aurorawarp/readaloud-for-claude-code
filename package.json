@@ -1,6 +1,6 @@
 {
   "name": "readaloud",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Read Aloud for Claude Code: speaks Claude's replies with a local Kokoro voice.",
   "type": "module",
   "private": true,

@@ -2,18 +2,18 @@
   "name": "readaloud-vscode",
   "displayName": "Read Aloud for Claude Code",
   "description": "Speaks Claude Code's replies aloud with a local Kokoro voice.",
-  "version": "0.2.1",
-  "publisher": "absimaldata",
-  "author": "absimaldata",
+  "version": "0.2.2",
+  "publisher": "aurorawarp",
+  "author": "aurorawarp",
   "license": "MIT",
   "icon": "icon.png",
   "repository": {
     "type": "git",
-    "url": "https://github.com/absimaldata/readaloud-for-claude-code"
+    "url": "https://github.com/aurorawarp/readaloud-for-claude-code"
   },
-  "homepage": "https://github.com/absimaldata/readaloud-for-claude-code#readme",
+  "homepage": "https://github.com/aurorawarp/readaloud-for-claude-code#readme",
   "bugs": {
-    "url": "https://github.com/absimaldata/readaloud-for-claude-code/issues"
+    "url": "https://github.com/aurorawarp/readaloud-for-claude-code/issues"
   },
   "private": true,
   "engines": {

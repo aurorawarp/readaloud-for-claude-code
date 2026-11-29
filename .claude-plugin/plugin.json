@@ -1,13 +1,13 @@
 {
   "name": "readaloud",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Speaks Claude's replies aloud: a short summary in Claude's voice after every turn, with a local Kokoro voice.",
   "author": {
-    "name": "absimaldata"
+    "name": "aurorawarp"
   },
   "license": "MIT",
-  "homepage": "https://github.com/absimaldata/readaloud-for-claude-code",
-  "repository": "https://github.com/absimaldata/readaloud-for-claude-code",
+  "homepage": "https://github.com/aurorawarp/readaloud-for-claude-code",
+  "repository": "https://github.com/aurorawarp/readaloud-for-claude-code",
   "keywords": [
     "tts",
     "voice",
