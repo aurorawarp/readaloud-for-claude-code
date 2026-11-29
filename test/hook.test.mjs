@@ -72,3 +72,29 @@ test('stop hook: stdin split inside a UTF-8 character reaches /speak whole, and 
   assert.equal(s.body.text, 'Café — done.');
   assert.ok(s.body.at >= started && s.arrived - s.body.at >= 250, `at is taken before the health wait (${s.arrived - s.body.at} ms)`);
 });
+
+test('the hooks send the chat\'s folder; prompt also sends the start of the message (one line, at most 60 characters)', async () => {
+  const { createServer } = await import('node:http');
+  const home = mkdtempSync(join(tmpdir(), 'ra-hookcwd-'));
+  const got = {};
+  const server = createServer((req, res) => {
+    let b = ''; req.setEncoding('utf8');
+    req.on('data', (c) => (b += c));
+    req.on('end', () => { if (req.url !== '/health') got[req.url] = JSON.parse(b); res.end('{}'); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  writeFileSync(join(home, 'port'), String(server.address().port));
+  writeFileSync(join(home, 'state.json'), JSON.stringify({ token: 't' }));
+  const run = (kind, input) => new Promise((res) => {
+    const p = spawn(process.execPath, [HOOK, kind], { env: { ...process.env, READALOUD_HOME: home, READALOUD_NO_SPAWN: '1' }, stdio: ['pipe', 'ignore', 'ignore'] });
+    p.on('exit', res);
+    p.stdin.end(JSON.stringify(input));
+  });
+  const long = 'Please fix the parser bug in the tokenizer\nand then run every test in the repo again';
+  await run('prompt', { session_id: 's', cwd: 'C:\\work\\web', prompt: long });
+  await run('stop', { session_id: 's', cwd: 'C:\\work\\web', transcript_path: join(home, 'none.jsonl'), last_assistant_message: 'Done.' });
+  server.close();
+  assert.equal(got['/prompt'].cwd, 'C:\\work\\web');
+  assert.equal(got['/prompt'].title, 'Please fix the parser bug in the tokenizer and then run', 'cut at a whole word');
+  assert.equal(got['/speak'].cwd, 'C:\\work\\web');
+});

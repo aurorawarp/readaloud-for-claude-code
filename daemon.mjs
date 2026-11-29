@@ -12,6 +12,7 @@ import { buildSystemPrompt, spokenFromSummary, BLOCK_SUMMARY_PROMPT, blockSummar
 export const SUPPRESS_MS = 60000;
 export const IDLE_EXIT_MS = 30 * 60000;
 export const MAX_CHILDREN = 3;
+const MAX_CHATS = 50; // chats remembered for the menu and the window level
 export const SLOW_NOTICE = 'Summary is slow.';
 export const CHILD_IDLE_MS = 10 * 60000; // a waiting child with no /speak this long is killed
 const TIMEOUTS = { slowNoticeMs: 8000, giveUpMs: 20000, blockWaitMs: 3000, bridgeRoomMs: 700, bridgePollMs: 30 };
@@ -67,8 +68,20 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
   const killWaiting = (sid) => { const c = children.get(sid); if (c) { c.child.kill(); children.delete(sid); } };
   const killActive = (sid) => { const a = active.get(sid); if (a) { a.kill(); active.delete(sid); } };
   const killChild = (sid) => { killWaiting(sid); killActive(sid); };
-  // a chat turned off with /readaloud off (state.json mutedSessions)
-  const muted = (st, sid) => Object.hasOwn(st.mutedSessions ?? {}, sid);
+  // each chat's folder and the start of its last message, for the window level and the menu
+  const chatInfo = new Map(); // session -> { cwd, title, lastPromptAt }
+  const noteChat = (sid, { cwd, title } = {}, prompted = false) => {
+    if (sid === undefined || (!cwd && !title && !prompted)) return;
+    const prev = chatInfo.get(sid) ?? {};
+    chatInfo.delete(sid); // re-inserted last, so the oldest is first to go past MAX_CHATS
+    chatInfo.set(sid, { cwd: cwd ?? prev.cwd, title: title ?? prev.title, lastPromptAt: prompted ? now() : prev.lastPromptAt ?? 0 });
+    while (chatInfo.size > MAX_CHATS) chatInfo.delete(chatInfo.keys().next().value);
+  };
+  const norm = (p) => String(p).replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const inFolder = (path, folder) => !!path && (norm(path) === norm(folder) || norm(path).startsWith(norm(folder) + '/'));
+  // off for this chat (/readaloud off, the menu) or for its window's folder (the menu)
+  const muted = (st, sid) => Object.hasOwn(st.mutedSessions ?? {}, sid)
+    || Object.keys(st.mutedFolders ?? {}).some((f) => inFolder(chatInfo.get(sid)?.cwd, f));
   const spawnChild = (sid, systemPrompt, key) => {
     const child = startChild({ systemPrompt, session: sid });
     return { child, key };
@@ -265,8 +278,11 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
       for (const [sid, c] of children) if (now() - c.preparedAt > CHILD_IDLE_MS) { log(`haiku: waiting child unused for 10 min, killed (session ${sid})`); killWaiting(sid); }
     },
 
-    async prompt({ session_id: sid, isReadaloud = false } = {}) {
+    chats: () => [...chatInfo].map(([session_id, v]) => ({ session_id, ...v })).sort((a, b) => b.lastPromptAt - a.lastPromptAt),
+
+    async prompt({ session_id: sid, isReadaloud = false, cwd, title } = {}) {
       touch();
+      noteChat(sid, { cwd, title }, true);
       const st = getState();
       if (st.stopOnType !== false) {
         for (const q of queue) if (q.sid === sid) q.cancelled = true;
@@ -304,13 +320,13 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
     // state.json changed: turning off (everywhere, or for a chat) also silences what is playing now
     async settingsChanged(st) {
       if (!st.enabled) { if (speaking || queue.length || children.size || active.size) await core.stop(); return; }
-      for (const sid of Object.keys(st.mutedSessions ?? {})) {
-        if (speaking?.sid === sid || children.has(sid) || active.has(sid) || queue.some((q) => q.sid === sid)) await core.stop({ session_id: sid });
-      }
+      const busy = new Set([speaking?.sid, ...children.keys(), ...active.keys(), ...queue.map((q) => q.sid)].filter((x) => x !== undefined));
+      for (const sid of busy) if (muted(st, sid)) await core.stop({ session_id: sid });
     },
 
-    async speak({ session_id: sid, text, final = null, headless = false, at = null } = {}) {
+    async speak({ session_id: sid, text, final = null, headless = false, at = null, cwd } = {}) {
       touch();
+      noteChat(sid, { cwd });
       const t0 = now();
       const st = getState();
       if (headless) { killChild(sid); log(`skipped: headless (session ${sid})`); return { skipped: 'headless' }; }
@@ -409,7 +425,7 @@ async function main() {
     try { j = body ? JSON.parse(body) : {}; } catch { return send(400, { error: 'json' }); }
     const url = req.url.split('?')[0];
     try {
-      if (url === '/health') { core.heartbeat(); return send(200, { ok: true, loaded: !!tts, pid: process.pid, lastTimings: core.lastTimings, lastErrors: errors, voices: tts ? Object.keys(tts.voices) : [] }); }
+      if (url === '/health') { core.heartbeat(); return send(200, { ok: true, loaded: !!tts, pid: process.pid, lastTimings: core.lastTimings, lastErrors: errors, chats: core.chats(), voices: tts ? Object.keys(tts.voices) : [] }); }
       if (url === '/prompt') { send(200, { ok: true }); return core.prompt(j); }
       if (url === '/stop') { send(200, { ok: true }); return core.stop(j); }
       if (url === '/prepare') { send(200, { ok: true }); return core.prepareOnly(j); }

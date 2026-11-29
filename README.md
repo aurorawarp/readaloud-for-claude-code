@@ -1,10 +1,16 @@
 # Read Aloud for Claude Code
 
+![Claude finishes. You hear it. Claude replies, a hook hands it over, Read Aloud cleans it up, summarizes it, starts speaking at once and voices it with Kokoro, and you hear it.](docs/overview.png)
+
 Hear Claude's replies. After every turn, a short summary in Claude's own voice is spoken by a local Kokoro text-to-speech model. It points you to tables, code and diagrams on screen instead of reading them out.
 
-![How Read Aloud works: Claude Code hooks send each reply to a local daemon, which summarizes it with Claude Haiku, speaks it with the local Kokoro voice and plays it on your speakers](docs/architecture.png)
+The voice runs on your PC. Only the reply text goes to Claude Haiku, through your own Claude Code login.
 
-The voice runs on your PC. Only the reply text goes to Claude Haiku, through your own Claude Code login. More detail, including a timeline of one reply: [docs/architecture.html](docs/architecture.html).
+## How it works
+
+![How Read Aloud works, step by step: 1 Claude replies, 2 a hook hands the reply over, then inside Read Aloud on your PC 3 clean up, 4 summarize with Claude Haiku over the internet (ready in 2 to 4 seconds), 5 quick start reads the answer's first sentences meanwhile (first words in about 0.3 seconds), 6 Kokoro makes the voice, and 7 you hear it.](docs/architecture.png)
+
+More detail, including every part and what it does: [docs/architecture.html](docs/architecture.html).
 
 Not an official Anthropic product.
 
@@ -18,7 +24,7 @@ Not an official Anthropic product.
 
 A separate **Blocks** setting decides how code, tables and diagrams are spoken: *point* (just announce them), *summarize* (say what they show; the default) or *read out* (row by row, line by line). Short replies (under 40 words, no blocks) are read as they are.
 
-Switch with `/readaloud on | off | stop | word | compact | minimal` (on and off apply to the chat you type them in; add `all` for every chat), the status-bar button (every chat), or **Read Aloud** in VS Code Settings (voice, speed, volume, pause between sentences, silence trim and more).
+Turn it on or off at three levels: **this chat**, **this window** or **everywhere**, from the 🔊 menu in VS Code's status bar. In any chat, `/readaloud off` turns off that chat and `/readaloud off all` turns off everywhere (`on` and `on all` undo them). `/readaloud stop | word | compact | minimal` stop the speech or change the mode, and **Read Aloud** in VS Code Settings has the rest (voice, speed, volume, pause between sentences, silence trim and more).
 
 ## Install
 
@@ -32,7 +38,14 @@ Needs [Node.js](https://nodejs.org) 24+, [FFmpeg](https://ffmpeg.org) (`ffplay` 
 
 On older Claude Code: `/plugin marketplace add absimaldata/readaloud-for-claude-code`, then `/plugin install readaloud@readaloud`.
 
-Setup then runs by itself in the background: it puts the runtime in `~/.claude/readaloud`, installs its packages and downloads the Kokoro voice model (about 326 MB) once. Replies are spoken from the first turn after it finishes, usually a minute or two. Progress is in `~/.claude/readaloud/log.txt`.
+**In the VS Code chat panel** (where `/plugin` isn't available), run this in a terminal instead:
+
+```
+claude plugin marketplace add absimaldata/readaloud-for-claude-code
+claude plugin install readaloud@readaloud
+```
+
+Then **open a new chat**: plugins load when a chat starts. Setup runs by itself in the background: it puts the runtime in `~/.claude/readaloud`, installs its packages and downloads the Kokoro voice model (about 326 MB) once. Replies are spoken from the first turn after it finishes, usually a minute or two. Progress is in `~/.claude/readaloud/log.txt`.
 
 **The VS Code extension** (optional: the 🔊 button and every setting in VS Code) is *Read Aloud for Claude Code* on the VS Code Marketplace and Open VSX, or the `.vsix` on the Releases page.
 

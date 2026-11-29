@@ -154,3 +154,34 @@ test('/readaloud off in a chat turns off only that chat and stops its speech; on
     assert.equal(state().enabled, false, 'no session id: off means everywhere');
   } finally { await d.close(); }
 });
+
+// ---- window level (mutedFolders) ----
+
+test('window off: chats in that folder are not spoken; the match ignores case and slashes and needs a whole folder', async () => {
+  const { c, speaker, startChild } = core({ mutedFolders: { 'C:/Proj/A': 'x' } });
+  await c.prompt({ session_id: 'a', cwd: 'c:\\proj\\a\\sub' });
+  assert.equal(startChild.made.length, 0, 'no child for a chat in a window that is off');
+  assert.equal((await c.speak({ session_id: 'a', text: TEXT })).skipped, 'muted', 'the folder sent with /prompt is remembered');
+  await c.prompt({ session_id: 'b', cwd: 'C:/Proj/AB' });
+  await c.speak({ session_id: 'b', text: TEXT, cwd: 'C:/Proj/AB' });
+  assert.equal(speaker.replies.length, 1, 'C:/Proj/AB is not inside C:/Proj/A');
+});
+
+test('window off while its chat speaks stops it; chats() lists each chat with its folder and last message, newest first', async () => {
+  const { c, st, speaker } = core();
+  await c.prompt({ session_id: 'a', cwd: 'C:/x', title: 'fix the parser bug' });
+  await new Promise((r) => setTimeout(r, 5));
+  await c.prompt({ session_id: 'b', cwd: 'C:/y', title: 'add a test' });
+  const list = c.chats();
+  assert.deepEqual(list.map((x) => [x.session_id, x.cwd, x.title]), [['b', 'C:/y', 'add a test'], ['a', 'C:/x', 'fix the parser bug']]);
+  assert.ok(list[0].lastPromptAt >= list[1].lastPromptAt);
+  const p = c.speak({ session_id: 'a', text: TEXT });
+  await new Promise((r) => setTimeout(r, 60));
+  st.mutedFolders = { 'C:/y': 'x' };
+  await c.settingsChanged(st);
+  assert.equal(speaker.stops, 0, 'turning off another window leaves this chat speaking');
+  st.mutedFolders = { 'c:/X/': 'x' };
+  await c.settingsChanged(st);
+  assert.equal(speaker.stops, 1, 'turning off its window stops it');
+  await p;
+});

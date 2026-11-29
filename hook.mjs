@@ -49,6 +49,14 @@ async function ensureDaemon() {
   return false;
 }
 
+// the start of the message for the status-bar menu: one line, at most 60 characters, cut at a word
+export function titleOf(prompt) {
+  const s = String(prompt ?? '').replace(/\s+/g, ' ').trim();
+  if (s.length <= 60) return s;
+  const i = s.slice(0, 61).lastIndexOf(' ');
+  return i > 20 ? s.slice(0, i) : s.slice(0, 60);
+}
+
 function readTranscript(file) {
   try {
     return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -64,10 +72,10 @@ async function run(kind) {
   if (kind === 'stop') {
     const t = turnText(readTranscript(input.transcript_path), input.last_assistant_message);
     if (!(await ensureDaemon())) return;
-    await post('/speak', { session_id: input.session_id, text: t.text, final: t.pieces.at(-1) ?? '', headless: t.headless, at });
+    await post('/speak', { session_id: input.session_id, cwd: input.cwd, text: t.text, final: t.pieces.at(-1) ?? '', headless: t.headless, at });
   } else if (kind === 'prompt') {
     if (!(await ensureDaemon())) return;
-    await post('/prompt', { session_id: input.session_id, isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });
+    await post('/prompt', { session_id: input.session_id, cwd: input.cwd, title: titleOf(input.prompt), isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });
   } else {
     log(`hook: unknown kind ${kind}`);
   }

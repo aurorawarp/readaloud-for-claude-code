@@ -2,7 +2,7 @@
 
 Hear Claude's replies. After every turn, a short summary in Claude's own voice is spoken by a local Kokoro voice. Tables, code and diagrams are pointed at, summarized or read out, as you choose.
 
-This extension is the control panel: a 🔊 button in the status bar (on or off for every chat) and every setting in VS Code's Settings under **Read Aloud**. The speaking itself is done by the Read Aloud plugin for Claude Code.
+This extension is the control panel: a 🔊 menu in the status bar (on or off for this chat, this window or everywhere) and every setting in VS Code's Settings under **Read Aloud**. The speaking itself is done by the Read Aloud plugin for Claude Code.
 
 ## Setup
 
@@ -23,9 +23,9 @@ This extension is the control panel: a 🔊 button in the status bar (on or off 
 - **Voice, speed and volume**, the pause between sentences and silence trimming.
 - **Stop on type:** typing in a chat stops that chat's speech.
 
-Commands: *Toggle*, *Stop speaking*, *Test voice*, *Replay last*, *Open log*, *Restart daemon*, *Settings*.
+Commands: *On or off: this chat, this window or everywhere*, *On or off everywhere*, *Stop speaking*, *Test voice*, *Replay last*, *Open log*, *Restart daemon*, *Settings*.
 
-In a chat, `/readaloud off` turns off only that chat; `/readaloud off all` turns it off everywhere.
+The icon shows this window: 🔊 on, 🔈 off for the chat you last typed in, 🔇 off for this window or everywhere. In a chat, `/readaloud off` turns off exactly that chat; `/readaloud off all` turns it off everywhere.
 
 ## Privacy
 

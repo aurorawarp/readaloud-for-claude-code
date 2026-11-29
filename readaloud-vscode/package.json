@@ -2,7 +2,7 @@
   "name": "readaloud-vscode",
   "displayName": "Read Aloud for Claude Code",
   "description": "Speaks Claude Code's replies aloud with a local Kokoro voice.",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "absimaldata",
   "author": "absimaldata",
   "license": "MIT",
@@ -29,8 +29,13 @@
   "contributes": {
     "commands": [
       {
+        "command": "readaloud.menu",
+        "title": "On or off: this chat, this window or everywhere",
+        "category": "Read Aloud"
+      },
+      {
         "command": "readaloud.toggle",
-        "title": "Toggle",
+        "title": "On or off everywhere",
         "category": "Read Aloud"
       },
       {

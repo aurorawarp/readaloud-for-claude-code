@@ -9,7 +9,15 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 type State = Record<string, any>;
-type Health = { ok: boolean; loaded: boolean; pid: number; lastTimings?: { firstPieceMs: number | null } | null; lastErrors?: { kind: string; at: string; msg?: string }[]; voices?: string[] };
+type Health = { ok: boolean; loaded: boolean; pid: number; lastTimings?: { firstPieceMs: number | null } | null; lastErrors?: { kind: string; at: string; msg?: string }[]; voices?: string[]; chats?: Chat[] };
+type Chat = { session_id: string; cwd?: string; title?: string; lastPromptAt?: number };
+type Ctx = { chat: Chat | null; folders: string[]; folderNames: string[] };
+type Controls = {
+  currentChat(chats: Chat[], folders: string[]): Chat | null;
+  applyChoice(choice: string, st: State, ctx: Partial<Ctx>): State | null;
+  menuItems(st: State, ctx: Ctx): { choice: string; label: string; description: string }[];
+  icon(st: State, ctx: Ctx): string;
+};
 type Mirror = {
   mirrorKeys(pkg: unknown): string[];
   mirrorWrites(a: { state: State; config: State; from: 'state' | 'config'; keys: string[] }): { state: State; config: State };
@@ -94,6 +102,13 @@ const NOTICES: Record<string, string> = {
 
 export async function activate(ctx: vscode.ExtensionContext) {
   const M: Mirror = await import(pathToFileURL(join(__dirname, '..', 'src', 'mirror.mjs')).href);
+  const C: Controls = await import(pathToFileURL(join(__dirname, '..', 'src', 'controls.mjs')).href);
+  let chats: Chat[] = [];
+  const here = (): Ctx => {
+    const ws = vscode.workspace.workspaceFolders ?? [];
+    const folders = ws.map((f) => f.uri.fsPath);
+    return { folders, folderNames: ws.map((f) => f.name), chat: C.currentChat(chats, folders) };
+  };
   const pkg = ctx.extension.packageJSON;
   const KEYS = M.mirrorKeys(pkg);
   const voiceProp = pkg.contributes.configuration.properties['readaloud.voice'];
@@ -103,12 +118,12 @@ export async function activate(ctx: vscode.ExtensionContext) {
   log('activated');
 
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
-  item.command = 'readaloud.toggle';
+  item.command = 'readaloud.menu';
   const render = () => {
-    const st = lastGood, on = st.enabled !== false, fw = lastFirstWord();
-    item.text = on ? '🔊' : '🔇';
-    const offChats = Object.keys(st.mutedSessions ?? {}).length;
-    item.tooltip = `Read Aloud: ${on ? 'on' : 'off'}${on && offChats ? ` (off in ${offChats} chat${offChats > 1 ? 's' : ''})` : ''} · mode ${st.mode ?? 'compact'}${fw ? ` · last first word ${fw}` : ''}\nClick to turn ${on ? 'off' : 'on'}`;
+    const st = lastGood, fw = lastFirstWord(), icon = C.icon(st, here());
+    item.text = icon;
+    const now = st.enabled === false ? 'off everywhere' : icon === '🔇' ? 'off in this window' : icon === '🔈' ? 'off for this chat' : 'on';
+    item.tooltip = `Read Aloud: ${now} · mode ${st.mode ?? 'compact'}${fw ? ` · last first word ${fw}` : ''}\nClick to turn it on or off for this chat, this window or everywhere`;
   };
   readState(); render(); item.show();
   ctx.subscriptions.push(item);
@@ -153,6 +168,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const onHealth = (h: Health | null) => {
     if (!h) return;
     if (h.voices?.length) voices = h.voices;
+    if (Array.isArray(h.chats)) { chats = h.chats; render(); }
     if (Number.isFinite(h.lastTimings?.firstPieceMs)) { healthFirstMs = h.lastTimings!.firstPieceMs; render(); }
     for (const e of h.lastErrors ?? []) {
       if (shownKinds.has(e.kind)) continue;
@@ -193,6 +209,19 @@ export async function activate(ctx: vscode.ExtensionContext) {
     render();
     if (on) await ensureDaemon();
     else await post('/stop');
+  });
+  cmd('readaloud.menu', async () => {
+    await health(); // the newest chats, so "this chat" is the one just typed in
+    const ctxNow = here();
+    const pick = await vscode.window.showQuickPick(C.menuItems(readState(), ctxNow), { placeHolder: 'Read Aloud' });
+    if (!pick) return;
+    if (pick.choice === 'stop') { await post('/stop'); return; }
+    const patch = C.applyChoice(pick.choice, readState(), ctxNow);
+    if (!patch) { vscode.window.showInformationMessage(`Read Aloud: ${pick.description}.`); return; }
+    updateState(patch);
+    render();
+    if (patch.enabled === true) await ensureDaemon();
+    if (patch.enabled === false) await post('/stop');
   });
   cmd('readaloud.stop', () => post('/stop'));
   cmd('readaloud.testVoice', async () => {
