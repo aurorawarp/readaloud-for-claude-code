@@ -26,6 +26,8 @@ A separate **Blocks** setting decides how code, tables and diagrams are spoken: 
 
 Every chat has its own on/off switch: click 🔊 in VS Code's status bar to turn **the chat tab you're looking at** on or off, or type `/readaloud off` in a chat (`on` turns it back). Other chats and windows are never affected. `/readaloud off all` turns it off everywhere, and a click on 🔇 turns it back on. `/readaloud stop | word | compact | minimal` stop the speech or change the mode, and **Read Aloud** in VS Code Settings has the rest (voice, speed, volume, pause between sentences, silence trim and more).
 
+![The Read Aloud button in the VS Code status bar: on (speaker icon) and off (muted icon) for the chat tab in view, with its tooltip](docs/ra-toggle.png)
+
 ## Install
 
 Needs [Node.js](https://nodejs.org) 24+, [FFmpeg](https://ffmpeg.org) (`ffplay` on PATH; on Windows `winget install Gyan.FFmpeg`) and Claude Code logged in.

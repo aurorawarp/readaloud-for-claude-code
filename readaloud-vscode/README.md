@@ -16,6 +16,8 @@ This extension is the control panel: a 🔊 button in the status bar that turns 
    The voice model (about 326 MB) downloads once in the background.
 3. Install this extension. The 🔊 button appears in the status bar.
 
+![The Read Aloud button in the VS Code status bar: on (speaker icon) and off (muted icon) for the chat tab in view, with its tooltip](https://raw.githubusercontent.com/aurorawarp/readaloud-for-claude-code/main/docs/ra-toggle.png)
+
 ## What you can set
 
 - **Mode:** compact (a short summary, the default), minimal (two or three sentences) or word for word.
