@@ -21,7 +21,8 @@ export const PRIME_SAMPLES = 4096;
 const ceilPackets = (n) => Math.ceil(n / PACKET_SAMPLES) * PACKET_SAMPLES;
 
 export const FFPLAY_ARGS = [
-  '-nodisp', '-hide_banner', '-loglevel', 'error',
+  // -autoexit: quit when the input ends, so a daemon that dies or restarts never leaves ffplay running
+  '-nodisp', '-autoexit', '-hide_banner', '-loglevel', 'error',
   '-fflags', 'nobuffer', '-flags', 'low_delay', '-probesize', '32', '-analyzeduration', '0',
   '-f', 'f32le', '-sample_rate', String(SAMPLE_RATE), '-ch_layout', 'mono', '-i', '-',
 ];
@@ -55,7 +56,9 @@ export function ffplaySink({ command = 'ffplay', spawnFn = spawn, primeSamples =
       const t = performance.now();
       if (sink.alive) {
         sink.alive = false;
-        cp.kill();
+        // close its input, then force it: a plain SIGTERM can be ignored while ffplay holds the device
+        try { cp.stdin.end(); } catch {}
+        cp.kill('SIGKILL');
       }
       await exited;
       return { killMs: performance.now() - t };

@@ -115,7 +115,7 @@ test('ffplay sink spawns without a shell, hidden, with the plan flags', async ()
   assert.equal(calls.length, 1);
   assert.equal(calls[0].cmd, 'ffplay');
   assert.deepEqual(calls[0].args, FFPLAY_ARGS);
-  assert.deepEqual(FFPLAY_ARGS, ['-nodisp', '-hide_banner', '-loglevel', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay',
+  assert.deepEqual(FFPLAY_ARGS, ['-nodisp', '-autoexit', '-hide_banner', '-loglevel', 'error', '-fflags', 'nobuffer', '-flags', 'low_delay',
     '-probesize', '32', '-analyzeduration', '0', '-f', 'f32le', '-sample_rate', '24000', '-ch_layout', 'mono', '-i', '-']);
   assert.equal(calls[0].opts.windowsHide, true);
   assert.notEqual(calls[0].opts.shell, true);

@@ -500,7 +500,15 @@ async function main() {
     load().catch(() => {});
   });
 
-  const exit = () => { try { unlinkSync(P.port); } catch {} releaseLock(P.lock); process.exit(0); };
+  // close every player before leaving (at most 1 s), so no ffplay or open audio device outlives the daemon
+  let exiting = false;
+  const exit = async () => {
+    if (exiting) return; exiting = true;
+    try { unlinkSync(P.port); } catch {}
+    releaseLock(P.lock);
+    await Promise.race([player.close().catch(() => {}), new Promise((r) => setTimeout(r, 1000))]);
+    process.exit(0);
+  };
   setInterval(async () => { if (core.idleExpired()) { log('idle 30 min, exiting'); await player.close().catch(() => {}); exit(); } }, 60000).unref();
   setInterval(() => { core.expireChildren(); player.closeIdle().catch(() => {}); }, 30000).unref();
   process.on('SIGTERM', exit);
