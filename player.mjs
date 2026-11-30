@@ -72,6 +72,56 @@ export function ffplaySink({ command = 'ffplay', spawnFn = spawn, primeSamples =
   return sink;
 }
 
+// The built-in output (@echogarden/audio-io: precompiled for Windows, macOS and Linux, so no FFmpeg
+// is needed). The device pulls 16-bit samples through a callback; written pieces are queued and
+// handed over as it asks, with silence whenever the queue is empty. Opening is async, so writes
+// made before it opens are kept and play once it is open.
+export function audioIoSink({ createAudioOutput, rate = SAMPLE_RATE, bufferMs = 50, onError } = {}) {
+  const spawnedAt = performance.now();
+  const queue = []; // Float32Array chunks
+  let head = 0; // read offset into queue[0]
+  let output = null;
+  const sink = {
+    alive: true,
+    spawnedAt,
+    primedSamples: 0,
+    write(buf) {
+      if (!sink.alive) return;
+      queue.push(new Float32Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength)));
+    },
+    async kill() {
+      const t = performance.now();
+      sink.alive = false;
+      queue.length = 0; head = 0;
+      await sink.opened;
+      await output?.dispose().catch(() => {});
+      output = null;
+      return { killMs: performance.now() - t };
+    },
+  };
+  const fill = (out) => {
+    let i = 0;
+    while (i < out.length && sink.alive && queue.length) {
+      const chunk = queue[0];
+      const n = Math.min(out.length - i, chunk.length - head);
+      for (let k = 0; k < n; k++) {
+        const v = Math.max(-1, Math.min(1, chunk[head + k]));
+        out[i + k] = Math.round(v * 32767);
+      }
+      i += n; head += n;
+      if (head >= chunk.length) { queue.shift(); head = 0; }
+    }
+    out.fill(0, i);
+  };
+  sink.opened = createAudioOutput({ sampleRate: rate, channelCount: 1, bufferDuration: bufferMs }, fill)
+    .then((o) => { if (sink.alive) output = o; else return o.dispose(); })
+    .catch((err) => { sink.alive = false; onError?.(err); });
+  return sink;
+}
+
+// which sink to build: the built-in output when its package loaded, else ffplay
+export const pickSink = ({ audioIo, env = process.env }) => (audioIo && env.READALOUD_PLAYER !== 'ffplay' ? 'audio-io' : 'ffplay');
+
 export const IDLE_CLOSE_MS = 120000;
 const DEAD = { alive: false, write() {}, async kill() { return { killMs: 0 }; } };
 

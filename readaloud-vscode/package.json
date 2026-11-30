@@ -2,7 +2,7 @@
   "name": "readaloud-vscode",
   "displayName": "Readout: Smart Spoken Summaries for Claude Code",
   "description": "Hear a short, smart summary of every Claude Code reply in a local voice. Choose compact, minimal or word for word, 28 voices and speed, with one on/off switch per chat.",
-  "version": "0.2.5",
+  "version": "0.3.0",
   "publisher": "aurorawarp",
   "author": "aurorawarp",
   "license": "MIT",
@@ -66,6 +66,11 @@
       {
         "command": "readaloud.settings",
         "title": "Settings",
+        "category": "Read Aloud"
+      },
+      {
+        "command": "readaloud.checkSetup",
+        "title": "Check setup",
         "category": "Read Aloud"
       }
     ],

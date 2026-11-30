@@ -25,7 +25,9 @@ export function chatForTab(chats = [], label, folders = []) {
   return (want && chats.find((c) => (c.aiTitle ?? '').trim() === want)) || currentChat(chats, folders);
 }
 
-const byTitle = (chats, want) => chats.find((c) => (c.aiTitle ?? '').trim() === want) ?? null;
+// VS Code shortens long tab titles with "…", so a shortened label matches the title it starts
+const sameTitle = (title, want) => { const t = (title ?? '').trim(); return want.endsWith('…') ? t.startsWith(want.slice(0, -1).trimEnd()) : t === want; };
+const byTitle = (chats, want) => chats.find((c) => sameTitle(c.aiTitle, want)) ?? null;
 // a chat Claude hasn't titled yet (a new one) in this window, the newest if there are several
 const newestUntitled = (chats, folders) => chats
   .filter((c) => !c.aiTitle && folders.some((f) => inFolder(c.cwd, f)))
@@ -35,9 +37,11 @@ const newestUntitled = (chats, folders) => chats
 // chat's title is that chat. Any other non-editor tab is a chat Claude hasn't titled yet: the
 // newest untitled chat in this window, or none when nothing has been sent in it yet. A code file
 // keeps the last chat tab seen. An older titled chat is never picked for a tab that isn't it.
-export function chatInView(chats = [], { label = null, isEditor = false, last = null, folders = [] } = {}) {
+export function chatInView(chats = [], { label = null, isEditor = false, last = null, folders = [], loaded = true } = {}) {
   const want = String(label ?? '').trim();
   if (want && byTitle(chats, want)) return { chat: byTitle(chats, want), last: { label: want }, untitled: false };
+  // until the chat list has loaded, an unmatched tab is unknown, not a new chat
+  if (!loaded) return { chat: null, last, untitled: false, loading: true };
   if (want && !isEditor) return { chat: newestUntitled(chats, folders), last: { untitled: true }, untitled: true };
   if (last?.label) return { chat: byTitle(chats, last.label), last, untitled: false };
   if (last?.untitled) return { chat: newestUntitled(chats, folders), last, untitled: true };

@@ -89,3 +89,18 @@ test('"new chats start" is a setting with off as the default', async () => {
   assert.equal(p.default, 'off');
   assert.deepEqual(p.enum, ['off', 'on']);
 });
+
+test('a tab title VS Code shortened with "…" still finds its chat', () => {
+  const list = [{ session_id: 'w', cwd: 'C:/work/web', aiTitle: 'Ws-klines-plan.md optimization plan', lastPromptAt: 5 }];
+  const r = chatInView(list, { label: 'Ws-klines-plan.md optimi…', isEditor: false, last: null, folders: ['C:/work/web'] });
+  assert.equal(r.chat?.session_id, 'w');
+  assert.equal(r.untitled, false);
+});
+
+test('before the chat list has loaded, a chat tab is not mistaken for a new chat', () => {
+  const r = chatInView([], { label: 'Readaloud PLAN.md review', isEditor: false, last: null, folders: ['C:/work/web'], loaded: false });
+  assert.equal(r.chat, null);
+  assert.equal(r.untitled, false, 'unknown yet, not "new"');
+  assert.equal(r.loading, true);
+  assert.equal(toggleChat({ enabled: true }, null, 't', { untitled: false, folders: ['C:/work/web'] }), null, 'a click while loading changes nothing');
+});

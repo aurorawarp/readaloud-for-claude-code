@@ -30,28 +30,56 @@ A separate **Blocks** setting decides how code, tables and diagrams are spoken: 
 
 ## Install
 
-Needs [Node.js](https://nodejs.org) 24+, [FFmpeg](https://ffmpeg.org) (`ffplay` on PATH; on Windows `winget install Gyan.FFmpeg`) and Claude Code logged in.
+You need two things, then the plugin:
 
-**In Claude Code, one line:**
+| Needed | Why |
+|---|---|
+| [Claude Code](https://docs.claude.com/en/docs/claude-code/setup), logged in | Read Aloud speaks its replies; the summary uses your own login |
+| [Node.js](https://nodejs.org) **24 or newer** | runs the voice and the hooks |
 
+Nothing else: the voice model downloads itself, and the sound plays through your system's own audio (Windows, macOS and Linux are built in). [FFmpeg](https://ffmpeg.org) is used only as a fallback if that ever fails.
+
+The VS Code extension checks all of this when it starts and offers a one-click install for anything missing (or run **Read Aloud: Check setup**).
+
+### 1. Prerequisites
+
+**Windows** (PowerShell): `winget install OpenJS.NodeJS.LTS`
+
+**Mac** (Terminal, with [Homebrew](https://brew.sh)): `brew install node`
+
+**Linux:** Node.js 24+ from [nodejs.org](https://nodejs.org/en/download) (distro packages are often older).
+
+Then **open a new terminal** (or restart VS Code) and check that `node -v` shows v24 or newer.
+
+### 2. The plugin
+
+In Claude Code:
 ```
 /plugin install readaloud --marketplace aurorawarp/readaloud-for-claude-code
 ```
 
-On older Claude Code: `/plugin marketplace add aurorawarp/readaloud-for-claude-code`, then `/plugin install readaloud@readaloud`.
-
-**In the VS Code chat panel** (where `/plugin` isn't available), run this in a terminal instead:
-
+From a terminal (for example when using the VS Code chat panel, where `/plugin` isn't available):
 ```
 claude plugin marketplace add aurorawarp/readaloud-for-claude-code
 claude plugin install readaloud@readaloud
 ```
 
-Then **open a new chat**: plugins load when a chat starts. Setup runs by itself in the background: it puts the runtime in `~/.claude/readaloud`, installs its packages and downloads the Kokoro voice model (about 326 MB) once. Replies are spoken from the first turn after it finishes, usually a minute or two. Progress is in `~/.claude/readaloud/log.txt`.
+Then **open a new chat**: plugins load when a chat starts. Setup runs by itself in the background: it puts the runtime in `~/.claude/readaloud`, installs its packages and downloads the Kokoro voice model (about 326 MB) once, usually in a minute or two. Progress is in `~/.claude/readaloud/log.txt`.
 
-**The VS Code extension** (optional: the 🔊 button and every setting in VS Code) is *Read Aloud for Claude Code* on the VS Code Marketplace and Open VSX, or the `.vsix` on the Releases page.
+**New chats start silent.** Click 🔇 in VS Code's status bar, or type `/readaloud on` in the chat, to hear it.
 
-**Without the plugin system:**
+### 3. The VS Code extension (optional)
+
+Search **Readout** in VS Code's Extensions panel: *Readout: Smart Spoken Summaries for Claude Code*. It adds the 🔊 button for each chat tab, all settings, and the setup check.
+
+### If you hear nothing
+
+1. Is the chat on? New chats start silent: `/readaloud on`.
+2. Run `node -v` in a new terminal. It must show v24 or newer.
+3. Look at the end of `~/.claude/readaloud/log.txt`. It names what failed.
+4. Still stuck? Open an issue with those three outputs.
+
+### Without the plugin system
 
 ```
 node install.mjs                      # adds the two hooks to ~/.claude/settings.json (backup first)
@@ -68,4 +96,4 @@ The reply text goes to Haiku through your own Claude Code login (`claude -p`), a
 
 A background daemon keeps the voice model loaded: about 660 MB of RAM while idle, more while a reply is being spoken. It exits after 30 minutes with no VS Code window and no prompt.
 
-Tested on Windows 11. Mac and Linux should work but are untested.
+Tested on Windows 11. Mac and Linux should work but are not tested yet; reports are welcome.

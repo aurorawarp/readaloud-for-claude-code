@@ -6,7 +6,7 @@ This extension is the control panel: a 🔊 button in the status bar that turns 
 
 ## Setup
 
-1. Install [Node.js](https://nodejs.org) 24+ and [FFmpeg](https://ffmpeg.org) (on Windows: `winget install Gyan.FFmpeg`).
+1. Install [Node.js](https://nodejs.org) 24+ (Windows `winget install OpenJS.NodeJS.LTS`, Mac `brew install node`, Linux from nodejs.org). That's the only prerequisite besides Claude Code: the voice and the sound output are built in. This extension checks for it when it starts and offers a one-click install if it's missing.
 2. In Claude Code, run:
 
    ```

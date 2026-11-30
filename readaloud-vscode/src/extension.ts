@@ -2,7 +2,7 @@
 // state.json is the source of truth; the daemon and the hooks never depend on this extension.
 import * as vscode from 'vscode';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, appendFileSync, watch, openSync, readSync, closeSync, fstatSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, exec } from 'node:child_process';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -12,10 +12,12 @@ type State = Record<string, any>;
 type Health = { ok: boolean; loaded: boolean; pid: number; lastTimings?: { firstPieceMs: number | null } | null; lastErrors?: { kind: string; at: string; msg?: string }[]; voices?: string[]; chats?: Chat[] };
 type Last = { label?: string; untitled?: boolean } | null;
 type Chat = { session_id: string; cwd?: string; title?: string; transcript?: string; aiTitle?: string | null; lastPromptAt?: number };
+type Missing = { key: string; name: string; what: string; command: string | null; url: string };
+type SetupCheck = { missingItems(p: { platform: string; node: string | null; claude: boolean; plugin: boolean }): Missing[] };
 type Controls = {
   titleFromTranscript(text: string): string | null;
   chatForTab(chats: Chat[], label: string | null, folders: string[]): Chat | null;
-  chatInView(chats: Chat[], o: { label: string | null; isEditor: boolean; last: Last; folders: string[] }): { chat: Chat | null; last: Last; untitled: boolean };
+  chatInView(chats: Chat[], o: { label: string | null; isEditor: boolean; last: Last; folders: string[]; loaded: boolean }): { chat: Chat | null; last: Last; untitled: boolean; loading?: boolean };
   toggleChat(st: State, chat: Chat | null, now?: string, ctx?: { untitled: boolean; folders: string[] }): State | null;
   icon(st: State, chat: Chat | null, ctx?: { untitled: boolean; folders: string[] }): string;
 };
@@ -96,6 +98,7 @@ function lastFirstWord(): string | null {
 
 const NOTICES: Record<string, string> = {
   'ffplay-missing': 'Read Aloud can\'t find ffplay. Install FFmpeg (on Windows: winget install Gyan.FFmpeg), make sure ffplay is on PATH, then run "Read Aloud: Restart daemon".',
+  'audio-failed': 'Read Aloud could not open your speakers. Check that a sound output device is connected, then run "Read Aloud: Restart daemon".',
   'login-expired': 'Read Aloud: Claude\'s login has expired, so replies can\'t be summarized. Run claude in a terminal and log in.',
   'model-broken': 'Read Aloud: the Kokoro voice model failed to load. Run the installer again.',
   'haiku-failed': 'Read Aloud: the Haiku summary failed. See the log for details.',
@@ -104,7 +107,33 @@ const NOTICES: Record<string, string> = {
 export async function activate(ctx: vscode.ExtensionContext) {
   const M: Mirror = await import(pathToFileURL(join(__dirname, '..', 'src', 'mirror.mjs')).href);
   const C: Controls = await import(pathToFileURL(join(__dirname, '..', 'src', 'controls.mjs')).href);
+  const S: SetupCheck = await import(pathToFileURL(join(__dirname, '..', 'src', 'setup-check.mjs')).href);
+
+  // ---- setup check: what's missing on this machine, each with a one-click install in a terminal ----
+  const probe = (cmd: string, arg: string) => new Promise<string | null>((res) =>
+    exec(`${cmd} ${arg}`, { timeout: 8000, windowsHide: true }, (err, out) => res(err ? null : String(out))));
+  const checkSetup = async (sayAllGood: boolean) => {
+    const [node, claude] = await Promise.all([probe('node', '-v'), probe('claude', '--version')]);
+    let plugin = false;
+    try { plugin = existsSync(join(BASE, 'hook.mjs')) && existsSync(join(BASE, 'state.json')); } catch {}
+    const missing = S.missingItems({ platform: process.platform, node: node?.trim() || null, claude: !!claude, plugin });
+    log(`setup check: ${missing.length ? missing.map((m) => m.key).join(', ') + ' missing' : 'all set'}`);
+    if (!missing.length) { if (sayAllGood) vscode.window.showInformationMessage('Read Aloud: everything it needs is installed.'); return; }
+    for (const m of missing) {
+      const buttons = [...(m.command ? ['Install in terminal'] : []), 'How to install'];
+      vscode.window.showWarningMessage(`Read Aloud needs ${m.name}. ${m.what}`, ...buttons).then((b) => {
+        if (b === 'How to install') vscode.env.openExternal(vscode.Uri.parse(m.url));
+        if (b === 'Install in terminal' && m.command) {
+          const t = vscode.window.createTerminal(`Read Aloud: install ${m.name}`);
+          t.show();
+          t.sendText(m.command, false); // typed, not run: the user reads it and presses Enter
+          vscode.window.showInformationMessage('Read Aloud: press Enter in the terminal to install. When it finishes, restart VS Code so it finds the new program, then run "Read Aloud: Check setup".');
+        }
+      });
+    }
+  };
   let chats: Chat[] = [];
+  let chatsLoaded = false; // set once the daemon has listed the chats
   // each chat's tab title, read from the end of its log (cached by size, so unchanged logs aren't reread)
   const titleCache = new Map<string, { size: number; title: string | null }>();
   const titleOf = (file?: string): string | null => {
@@ -129,17 +158,17 @@ export async function activate(ctx: vscode.ExtensionContext) {
   // the chat tab in view; when focus is elsewhere, the last chat tab seen in this window
   let lastChat: Last = null;
   let loggedTab = '';
-  const inView = (): { chat: Chat | null; untitled: boolean; folders: string[] } => {
+  const inView = (): { chat: Chat | null; untitled: boolean; folders: string[]; loading: boolean } => {
     for (const c of chats) c.aiTitle = titleOf(c.transcript);
     const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
     const inp = tab?.input;
     const isEditor = inp instanceof vscode.TabInputText || inp instanceof vscode.TabInputTextDiff || inp instanceof vscode.TabInputNotebook || inp instanceof vscode.TabInputNotebookDiff;
     const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
-    const r = C.chatInView(chats, { label: tab?.label ?? null, isEditor, last: lastChat, folders });
+    const r = C.chatInView(chats, { label: tab?.label ?? null, isEditor, last: lastChat, folders, loaded: chatsLoaded });
     lastChat = r.last;
     const seen = `${tab?.label} | ${inp instanceof vscode.TabInputWebview ? `webview ${inp.viewType}` : isEditor ? 'editor' : (inp?.constructor?.name ?? 'none')} -> ${r.chat?.session_id ?? (r.untitled ? 'new chat, nothing sent yet' : 'no chat')}`;
     if (seen !== loggedTab) { loggedTab = seen; log(`tab: ${seen}`); }
-    return { chat: r.chat, untitled: r.untitled, folders };
+    return { chat: r.chat, untitled: r.untitled, folders, loading: !!r.loading };
   };
   const pkg = ctx.extension.packageJSON;
   const KEYS = M.mirrorKeys(pkg);
@@ -154,7 +183,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const render = () => {
     const st = lastGood, fw = lastFirstWord(), v = inView(), chat = v.chat;
     item.text = C.icon(st, chat, v);
-    const name = chat ? `"${chat.aiTitle || chat.title || 'this chat'}"` : v.untitled ? 'this new chat' : 'no chat yet';
+    const name = chat ? `"${chat.aiTitle || chat.title || 'this chat'}"` : v.untitled ? 'this new chat' : v.loading ? '(loading chats…)' : 'no chat yet';
     const now = st.enabled === false ? 'off everywhere (click to turn on)' : item.text === '🔇' ? `off for ${name}` : `on for ${name}`;
     item.tooltip = `Read Aloud: ${now} · mode ${st.mode ?? 'compact'}${fw ? ` · last first word ${fw}` : ''}\nClick to turn this chat on or off`;
   };
@@ -202,7 +231,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const onHealth = (h: Health | null) => {
     if (!h) return;
     if (h.voices?.length) voices = h.voices;
-    if (Array.isArray(h.chats)) { chats = h.chats; render(); }
+    if (Array.isArray(h.chats)) { chats = h.chats; chatsLoaded = true; render(); }
     if (Number.isFinite(h.lastTimings?.firstPieceMs)) { healthFirstMs = h.lastTimings!.firstPieceMs; render(); }
     for (const e of h.lastErrors ?? []) {
       if (shownKinds.has(e.kind)) continue;
@@ -227,7 +256,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
     log('daemon unreachable after start');
     return false;
   };
-  const startTimer = setTimeout(() => { ensureDaemon().then(render); }, START_DELAY_MS);
+  const startTimer = setTimeout(() => { checkSetup(false).catch((e) => log(`setup check: ${e.message}`)); ensureDaemon().then(render); }, START_DELAY_MS);
   const beat = setInterval(() => { health().then(render); }, HEARTBEAT_MS);
   ctx.subscriptions.push({ dispose: () => { clearTimeout(startTimer); clearInterval(beat); } });
 
@@ -253,6 +282,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
     render();
     if (patch.enabled === true) await ensureDaemon();
   });
+  cmd('readaloud.checkSetup', () => checkSetup(true));
   cmd('readaloud.stop', () => post('/stop'));
   cmd('readaloud.testVoice', async () => {
     if (!(await ensureDaemon())) return notRunning();
