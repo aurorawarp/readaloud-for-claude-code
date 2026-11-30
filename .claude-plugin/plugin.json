@@ -1,6 +1,6 @@
 {
   "name": "readaloud",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Speaks Claude's replies aloud: a short summary in Claude's voice after every turn, with a local Kokoro voice.",
   "author": {
     "name": "aurorawarp"

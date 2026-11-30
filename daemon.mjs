@@ -430,7 +430,7 @@ async function main() {
   const which = pickSink({ audioIo });
   log(`player: ${which}`);
   const player = createPlayer({ makeSink: () => (which === 'audio-io'
-    ? workerAudioSink({ onError: (e) => { log(`player: ${e.message}`); onError('audio-failed', e.message); } })
+    ? workerAudioSink({ onError: (e) => { log(`player: ${e.message}`); if (!/stalled/.test(e.message)) onError('audio-failed', e.message); } }) // a stall reopens by itself
     : ffplaySink({ onError: (e) => { log(`player: ${e.message}`); if (e.code === 'ENOENT') onError('ffplay-missing', e.message); } })) });
   const { loadKokoro, createSpeaker } = await import('./speak.mjs');
   const { startChild } = await import('./summarize.mjs');

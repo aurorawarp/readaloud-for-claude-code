@@ -60,3 +60,23 @@ test('worker sink: a worker that fails reports the error and is not alive', asyn
   assert.equal(sink.alive, false);
   assert.match(err.message, /no audio device/);
 });
+
+test('worker sink: a device that stops taking audio is detected as stalled and closed, so the next piece reopens one', async () => {
+  class Stuck extends FakeWorker { terminate() { this.terminated = true; this.emit('exit', 1); } }
+  let err = null;
+  const sink = workerAudioSink({ WorkerImpl: Stuck, primeMs: 0, stallMs: 150, checkMs: 30, onError: (e) => (err = e) });
+  await sink.opened;
+  sink.write(Buffer.from(new Float32Array(2400).fill(0.5).buffer)); // waiting audio that nobody reads
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(sink.alive, false, 'marked dead');
+  assert.match(err?.message ?? '', /stalled/);
+  assert.equal(FakeWorker.last.terminated, true, 'the stuck thread is ended');
+});
+
+test('worker sink: an idle device (nothing waiting) is never called stalled', async () => {
+  const sink = workerAudioSink({ WorkerImpl: FakeWorker, primeMs: 0, stallMs: 100, checkMs: 20 });
+  await sink.opened;
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(sink.alive, true);
+  await sink.kill();
+});

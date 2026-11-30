@@ -16,5 +16,6 @@ try {
 parentPort.on('message', async (m) => {
   if (m !== 'close') return;
   await output?.dispose().catch(() => {});
-  process.exit(0);
+  output = null;
+  parentPort.close(); // let the thread end by itself
 });

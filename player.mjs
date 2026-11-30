@@ -128,7 +128,9 @@ export function audioIoSink({ createAudioOutput, rate = SAMPLE_RATE, bufferMs = 
 // speech briefly blocks the main thread; on the main thread the device's refill calls then go
 // unanswered (dropouts, worst on macOS, whose Core Audio asks for small chunks). primeMs of
 // silence is queued first, so the device's start-up can't eat the first syllable.
-export function workerAudioSink({ WorkerImpl = Worker, rate = SAMPLE_RATE, bufferMs = 50, primeMs = 200, seconds = 60, onError } = {}) {
+// stallMs: audio waiting but none taken this long means the device hung (a device switch, another
+// app reconfiguring audio); the sink is then dropped and the next piece opens a fresh output.
+export function workerAudioSink({ WorkerImpl = Worker, rate = SAMPLE_RATE, bufferMs = 50, primeMs = 200, seconds = 60, stallMs = 1500, checkMs = 500, onError } = {}) {
   const spawnedAt = performance.now();
   const ring = createRing(rate * seconds);
   if (primeMs > 0) ringWrite(ring, silence(primeMs, rate));
@@ -147,6 +149,7 @@ export function workerAudioSink({ WorkerImpl = Worker, rate = SAMPLE_RATE, buffe
     },
     async kill() {
       const t = performance.now();
+      clearInterval(watch);
       if (sink.alive) {
         sink.alive = false;
         ringClear(ring);
@@ -158,7 +161,16 @@ export function workerAudioSink({ WorkerImpl = Worker, rate = SAMPLE_RATE, buffe
       return { killMs: performance.now() - t };
     },
   };
-  const fail = (msg) => { if (!sink.alive) return; sink.alive = false; onError?.(new Error(msg)); };
+  const fail = (msg) => { clearInterval(watch); if (!sink.alive) return; sink.alive = false; onError?.(new Error(msg)); };
+  let lastRead = -1, lastMove = performance.now();
+  const watch = setInterval(() => {
+    const w = Atomics.load(ring.idx, 0), rd = Atomics.load(ring.idx, 1), t = performance.now();
+    if (w === rd || rd !== lastRead) { lastRead = rd; lastMove = t; return; } // idle, or still playing
+    if (t - lastMove < stallMs) return;
+    fail(`audio output stalled (nothing played for ${Math.round(t - lastMove)} ms); opening a fresh one`);
+    worker.terminate?.();
+  }, checkMs);
+  watch.unref?.();
   worker.on('message', (m) => {
     if (m === 'opened') openResolve();
     else if (m?.error) { fail(m.error); openResolve(); }
