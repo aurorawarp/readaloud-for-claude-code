@@ -14,6 +14,7 @@ type Last = { label?: string; untitled?: boolean } | null;
 type Chat = { session_id: string; cwd?: string; title?: string; transcript?: string; aiTitle?: string | null; lastPromptAt?: number };
 type Missing = { key: string; name: string; what: string; command: string | null; url: string };
 type SetupCheck = { missingItems(p: { platform: string; node: string | null; claude: boolean; plugin: boolean }): Missing[] };
+type Watchdog = { createWatchdog(): { check(s: { healthy: boolean; setupRunning: boolean }): string } };
 type Controls = {
   titleFromTranscript(text: string): string | null;
   chatForTab(chats: Chat[], label: string | null, folders: string[]): Chat | null;
@@ -29,7 +30,7 @@ type Mirror = {
 const BASE = process.env.READALOUD_HOME || join(homedir(), '.claude', 'readaloud');
 const P = { state: join(BASE, 'state.json'), port: join(BASE, 'port'), lock: join(BASE, 'daemon.lock'), log: join(BASE, 'log.txt'), daemon: join(BASE, 'daemon.mjs') };
 const START_DELAY_MS = 5000; // let VS Code finish its own start before Kokoro's 6 s load (fix 6)
-const HEARTBEAT_MS = 60000;
+const HEARTBEAT_MS = 15000; // the watchdog check: also counts as activity, so the daemon never idles out while VS Code is open
 const HEALTH_WAIT_MS = 10000;
 
 const log = (m: string) => { try { mkdirSync(BASE, { recursive: true }); appendFileSync(P.log, `${new Date().toISOString()} extension: ${m}\n`); } catch {} };
@@ -107,6 +108,7 @@ const NOTICES: Record<string, string> = {
 export async function activate(ctx: vscode.ExtensionContext) {
   const M: Mirror = await import(pathToFileURL(join(__dirname, '..', 'src', 'mirror.mjs')).href);
   const C: Controls = await import(pathToFileURL(join(__dirname, '..', 'src', 'controls.mjs')).href);
+  const W: Watchdog = await import(pathToFileURL(join(__dirname, '..', 'src', 'watchdog.mjs')).href);
   const S: SetupCheck = await import(pathToFileURL(join(__dirname, '..', 'src', 'setup-check.mjs')).href);
 
   // ---- setup check: what's missing on this machine, each with a one-click install in a terminal ----
@@ -257,7 +259,22 @@ export async function activate(ctx: vscode.ExtensionContext) {
     return false;
   };
   const startTimer = setTimeout(() => { checkSetup(false).catch((e) => log(`setup check: ${e.message}`)); ensureDaemon().then(render); }, START_DELAY_MS);
-  const beat = setInterval(() => { health().then(render); }, HEARTBEAT_MS);
+  // the watchdog: restarts a daemon that stopped answering, waits while setup replaces it, and
+  // warns once if it keeps dying (something is killing it)
+  const dog = W.createWatchdog();
+  let restarting = false;
+  const beat = setInterval(async () => {
+    if (restarting || !existsSync(P.daemon)) return; // nothing installed yet: the setup check says so
+    const ok = await health();
+    const action = dog.check({ healthy: ok, setupRunning: existsSync(join(BASE, 'setup.lock')) });
+    if (action.startsWith('restart')) {
+      restarting = true;
+      log('watchdog: the voice process stopped answering, restarting it');
+      try { await ensureDaemon(); } finally { restarting = false; }
+      if (action === 'restart+warn') vscode.window.showWarningMessage('Read Aloud: the voice process keeps stopping (3 times in 5 minutes). Something may be closing it, such as a crash or security software. The log has details.', 'Open log').then((b) => { if (b) vscode.commands.executeCommand('readaloud.openLog'); });
+    }
+    render();
+  }, HEARTBEAT_MS);
   ctx.subscriptions.push({ dispose: () => { clearTimeout(startTimer); clearInterval(beat); } });
 
   const notRunning = () => vscode.window.showWarningMessage('Read Aloud: the voice daemon isn\'t running. See the log.', 'Open log').then((b) => { if (b) vscode.commands.executeCommand('readaloud.openLog'); });

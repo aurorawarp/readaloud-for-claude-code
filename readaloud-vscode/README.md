@@ -9,7 +9,7 @@ This extension is the control panel: a 🔊 button in the status bar that turns 
 | Part | What it does | Needed? |
 |---|---|---|
 | **Read Aloud plugin** for Claude Code (the engine) | Writes the summary, makes the voice, plays it | **Yes**: this extension doesn't speak without it |
-| **This extension** (the control panel) | 🔊 button per chat tab, settings, setup check | Optional |
+| **This extension** (the control panel) | 🔊 button per chat tab, settings, setup check, and a watchdog that restarts the voice if it ever stops | Optional |
 
 This extension updates itself. **The plugin does not**, so keep it current (see *Updating* below).
 
