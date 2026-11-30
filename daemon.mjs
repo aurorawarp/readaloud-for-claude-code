@@ -20,6 +20,7 @@ export const loadFailure = ({ setupRunning }) => (setupRunning ? 'exit' : 'repor
 // ahead; a busy main thread then can't make the audio run dry between sentences
 const AUDIO_IO_FEED_AHEAD_MS = 3000;
 const MAX_CHATS = 50;
+const UPDATE_SENTENCES = 2; // an in-between message is spoken this far, as written
 const PENDING_NEW_MS = 30 * 60000; // a click in an empty new chat tab older than this is ignored // chats remembered for the menu and the window level
 export const SLOW_NOTICE = 'Summary is slow.';
 export const CHILD_IDLE_MS = 10 * 60000; // a waiting child with no /speak this long is killed
@@ -78,6 +79,7 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
   const killChild = (sid) => { killWaiting(sid); killActive(sid); };
   // each chat's folder and the start of its last message, for the window level and the menu
   const chatInfo = new Map(); // session -> { cwd, title, transcript, lastPromptAt }
+  const updatesSeen = new Map(); // session -> in-between messages of this turn already handled
   const noteChat = (sid, { cwd, title, transcript } = {}, prompted = false) => {
     if (sid === undefined || (!cwd && !title && !transcript && !prompted)) return;
     const prev = chatInfo.get(sid) ?? {};
@@ -291,6 +293,7 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
     async prompt({ session_id: sid, isReadaloud = false, cwd, title, transcript, isNew = false } = {}) {
       touch();
       noteChat(sid, { cwd, title, transcript }, true);
+      updatesSeen.delete(sid);
       let st = getState();
       // a new chat's first message: it starts as the "new chats start" setting says, flipped once when
       // the button was clicked in that window's empty new chat tab (pendingNewFlip)
@@ -337,6 +340,28 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
       if (!st.enabled) { if (speaking || queue.length || children.size || active.size) await core.stop(); return; }
       const busy = new Set([speaking?.sid, ...children.keys(), ...active.keys(), ...queue.map((q) => q.sid)].filter((x) => x !== undefined));
       for (const sid of busy) if (muted(st, sid)) await core.stop({ session_id: sid });
+    },
+
+    // An in-between message from the after-each-tool hook (setting "updates"): each new one is
+    // spoken once, its first sentences as written, and never over a reply that is playing.
+    async update({ session_id: sid, pieces = [], headless = false } = {}) {
+      touch();
+      const st = getState();
+      if (!st.updates || headless || !st.enabled || muted(st, sid)) return { skipped: 'off' };
+      const seen = updatesSeen.get(sid) ?? 0;
+      const fresh = pieces.slice(seen);
+      updatesSeen.set(sid, Math.max(seen, pieces.length));
+      if (!fresh.length) return { skipped: 'nothing new' };
+      if (speaking) return { skipped: 'busy' };
+      const sentences = fresh.flatMap((p) => speakable(p, { blocks: 'point' }).filter((x) => x.type === 'text').flatMap((x) => splitSentences(x.text)).slice(0, UPDATE_SENTENCES));
+      if (!sentences.length) return { skipped: 'nothing to say' };
+      const me = { sid, update: true };
+      me.done = speaker.speak(groupPieces((async function* () { yield* sentences; })(), st.pieceSentences));
+      speaking = me;
+      await me.done;
+      if (speaking === me) speaking = null;
+      log(`update spoken (session ${sid}): ${sentences.length} sentence(s)`);
+      return { spoken: sentences.length };
     },
 
     async speak({ session_id: sid, text, final = null, headless = false, at = null, cwd, transcript } = {}) {
@@ -461,6 +486,7 @@ async function main() {
       if (url === '/health') { core.heartbeat(); return send(200, { ok: true, loaded: !!tts, pid: process.pid, lastTimings: core.lastTimings, lastErrors: errors, chats: core.chats(), voices: tts ? Object.keys(tts.voices) : [] }); }
       if (url === '/prompt') { send(200, { ok: true }); return core.prompt(j); }
       if (url === '/stop') { send(200, { ok: true }); return core.stop(j); }
+      if (url === '/update') { send(200, { ok: true }); return core.update(j); }
       if (url === '/prepare') { send(200, { ok: true }); return core.prepareOnly(j); }
       if (url === '/speak') { send(200, { ok: true }); return core.speak(j); }
       if (url === '/replay') { const p = core.replay(); if (!p) return send(404, { error: 'nothing to replay' }); send(200, { ok: true }); return p; }

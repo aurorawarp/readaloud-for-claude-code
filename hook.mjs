@@ -2,7 +2,7 @@
 // a prompt. It only collects what to send and posts it to the daemon, starting the daemon if it
 // isn't running. It never writes to stdout or stderr and always exits 0, so nothing it does can
 // reach the chat; errors go to log.txt.
-import { readFileSync, appendFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
+import { readFileSync, appendFileSync, mkdirSync, existsSync, statSync, openSync, readSync, fstatSync, closeSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -65,6 +65,22 @@ export function isNewChat(file) {
   } catch { return true; } // no log yet
 }
 
+// the end of a chat log, enough for the current turn without reading a long log whole
+function readTail(file, bytes = 524288) {
+  try {
+    const fd = openSync(file, 'r');
+    try {
+      const size = fstatSync(fd).size, len = Math.min(size, bytes), buf = Buffer.alloc(len);
+      readSync(fd, buf, 0, len, size - len);
+      const lines = buf.toString('utf8').split('\n');
+      if (len < size) lines.shift(); // a partial first line
+      return lines.filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+    } finally { closeSync(fd); }
+  } catch { return []; }
+}
+
+const isPrompt = (e) => e?.type === 'user' && !e.isSidechain && !e.isMeta && !(Array.isArray(e.message?.content) && e.message.content.some((c) => c?.type === 'tool_result'));
+
 function readTranscript(file) {
   try {
     return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -81,6 +97,17 @@ async function run(kind) {
     const t = turnText(readTranscript(input.transcript_path), input.last_assistant_message);
     if (!(await ensureDaemon())) return;
     await post('/speak', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, text: t.text, final: t.pieces.at(-1) ?? '', headless: t.headless, at });
+  } else if (kind === 'update') {
+    // after each tool: only when "updates" is on, and only within a turn whose prompt is in view
+    let st = {};
+    try { st = JSON.parse(readFileSync(P.state, 'utf8')); } catch {}
+    if (st.updates !== true) return;
+    const entries = readTail(input.transcript_path);
+    if (!entries.some(isPrompt)) return;
+    const t = turnText(entries);
+    if (!t.pieces.length) return;
+    if (!(await ensureDaemon())) return;
+    await post('/update', { session_id: input.session_id, pieces: t.pieces, headless: t.headless });
   } else if (kind === 'prompt') {
     if (!(await ensureDaemon())) return;
     await post('/prompt', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, isNew: isNewChat(input.transcript_path), title: titleOf(input.prompt), isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });

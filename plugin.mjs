@@ -37,7 +37,7 @@ export async function runPlugin(kind, { base, version, now = Date.now, startSetu
     if (now() - failedAt >= RETRY_MS) startSetup();
     return;
   }
-  if (kind === 'prompt' || kind === 'stop') await runHook(kind);
+  if (kind === 'prompt' || kind === 'stop' || kind === 'update') await runHook(kind);
 }
 
 // Runs in its own detached process; one at a time across every session (lock file).

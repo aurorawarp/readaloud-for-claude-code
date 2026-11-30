@@ -24,6 +24,8 @@ This extension is the control panel: a 🔊 button in the status bar that turns 
 - **Blocks:** point at tables, code and diagrams, summarize them, or read them out.
 - **Voice, speed and volume**, the pause between sentences and silence trimming.
 - **New chats start:** off (the default; click 🔇 to turn a chat on) or on.
+- **Quick start:** on (default) reads the answer's first sentences while the summary is written; off waits for the summary.
+- **Speak updates while working:** off (default) or on, to hear Claude's in-between messages during long turns.
 - **Stop on type:** typing in a chat stops that chat's speech.
 
 Commands: *On or off for this chat*, *On or off everywhere*, *Stop speaking*, *Test voice*, *Replay last*, *Open log*, *Restart daemon*, *Settings*.

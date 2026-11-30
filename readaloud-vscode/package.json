@@ -2,7 +2,7 @@
   "name": "readaloud-vscode",
   "displayName": "Readout: Smart Spoken Summaries for Claude Code",
   "description": "Hear a short, smart summary of every Claude Code reply in a local voice. Choose compact, minimal or word for word, 28 voices and speed, with one on/off switch per chat.",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "publisher": "aurorawarp",
   "author": "aurorawarp",
   "license": "MIT",
@@ -114,6 +114,16 @@
             "Read them out."
           ],
           "description": "Code blocks, tables and diagrams. Used by word for word and compact; minimal ignores it."
+        },
+        "readaloud.leadIn": {
+          "type": "boolean",
+          "default": true,
+          "description": "Quick start: while the summary is being written (2–4 s), read the answer's own first sentences so speech starts at once. Off: you hear only the summary, after a short silence."
+        },
+        "readaloud.updates": {
+          "type": "boolean",
+          "default": false,
+          "description": "Speak updates while working: read Claude's in-between messages (\"Let me check the file…\") as they appear during a long turn, then the summary at the end."
         },
         "readaloud.voice": {
           "type": "string",

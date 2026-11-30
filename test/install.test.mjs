@@ -20,7 +20,8 @@ test('F8: the merge adds our two async hooks, keeps every other hook and setting
   const twice = mergeHooks(structuredClone(once), CMD);
   assert.deepEqual(twice, once, 'idempotent');
   assert.deepEqual(once.hooks.PreToolUse, OTHER.hooks.PreToolUse);
-  assert.deepEqual(once.hooks.PostToolUse, OTHER.hooks.PostToolUse);
+  assert.deepEqual(once.hooks.PostToolUse[0], OTHER.hooks.PostToolUse[0], "someone else's after-tool hook is kept, first");
+  assert.equal(once.hooks.PostToolUse.length, 2, 'plus ours (spoken updates)');
   assert.equal(once.model, 'opus');
   assert.deepEqual(once.hooks.Stop[0], OTHER.hooks.Stop[0], "someone else's Stop hook is kept, first");
   const ours = (ev) => once.hooks[ev].flatMap((g) => g.hooks).filter((h) => h.command.includes('readaloud/hook.mjs'));

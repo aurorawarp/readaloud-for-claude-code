@@ -72,8 +72,8 @@ test('mirror: a config event only carries its own keys, so it cannot undo a newe
   assert.deepEqual(w.state, { mode: 'word' });
 });
 
-test('mirror: package.json settings are every lib/defaults.mjs key except pieceSentences/leadIn, same defaults', () => {
-  const want = Object.keys(DEFAULTS).filter((k) => k !== 'pieceSentences' && k !== 'leadIn');
+test('mirror: package.json settings are every lib/defaults.mjs key except pieceSentences, same defaults', () => {
+  const want = Object.keys(DEFAULTS).filter((k) => k !== 'pieceSentences');
   assert.deepEqual([...KEYS].sort(), want.sort());
   for (const k of KEYS) assert.deepEqual(pkg.contributes.configuration.properties[`readaloud.${k}`].default, DEFAULTS[k], k);
 });

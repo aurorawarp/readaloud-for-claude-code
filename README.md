@@ -26,6 +26,10 @@ Not an official Anthropic product.
 
 A separate **Blocks** setting decides how code, tables and diagrams are spoken: *point* (just announce them), *summarize* (say what they show; the default) or *read out* (row by row, line by line). Short replies (under 40 words, no blocks) are read as they are.
 
+**Quick start** (on by default): while Haiku writes the summary (2–4 s), the answer's own first sentences are read so speech starts at once; the summary then takes over without repeating them. Turn it off to hear only the summary.
+
+**Speak updates while working** (off by default): during a long turn, Claude's in-between messages ("Let me check the file…") are read as they appear, the first two sentences of each, then the summary at the end.
+
 **New chats start silent.** Every chat has its own on/off switch: click 🔇 in VS Code's status bar to turn **the chat tab you're looking at** on (or back off), or type `/readaloud on` in a chat (`off` turns it back). Set **New chats start** to *on* in Settings if you want every new chat to speak. Other chats and windows are never affected. `/readaloud off all` turns it off everywhere, and a click on 🔇 turns it back on. `/readaloud stop | word | compact | minimal` stop the speech or change the mode, and **Read Aloud** in VS Code Settings has the rest (voice, speed, volume, pause between sentences, silence trim and more).
 
 ![The Read Aloud button in the VS Code status bar: on (speaker icon) and off (muted icon) for the chat tab in view, with its tooltip](docs/ra-toggle-2.png)

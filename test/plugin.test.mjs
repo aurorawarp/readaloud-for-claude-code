@@ -21,8 +21,8 @@ test('plugin manifests: one plugin "readaloud" at the repo root, versions match,
   assert.equal(market.plugins[0].name, plugin.name);
   assert.equal(market.plugins[0].source, './');
   const hooks = json('hooks/hooks.json').hooks;
-  assert.deepEqual(Object.keys(hooks).sort(), ['SessionStart', 'Stop', 'UserPromptSubmit']);
-  for (const [ev, kind] of [['SessionStart', 'setup'], ['UserPromptSubmit', 'prompt'], ['Stop', 'stop']]) {
+  assert.deepEqual(Object.keys(hooks).sort(), ['PostToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+  for (const [ev, kind] of [['SessionStart', 'setup'], ['UserPromptSubmit', 'prompt'], ['Stop', 'stop'], ['PostToolUse', 'update']]) {
     const h = hooks[ev].flatMap((g) => g.hooks);
     assert.equal(h.length, 1);
     assert.equal(h[0].async, true, `${ev} never slows Claude`);
