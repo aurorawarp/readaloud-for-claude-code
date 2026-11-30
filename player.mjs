@@ -12,6 +12,8 @@
 //   each sink is primed with silence at spawn.
 
 import { spawn } from 'node:child_process';
+import { Worker } from 'node:worker_threads';
+import { createRing, ringWrite, ringClear } from './lib/ring.mjs';
 
 export const SAMPLE_RATE = 24000;
 export const PACKET_SAMPLES = 1024;
@@ -116,6 +118,50 @@ export function audioIoSink({ createAudioOutput, rate = SAMPLE_RATE, bufferMs = 
   sink.opened = createAudioOutput({ sampleRate: rate, channelCount: 1, bufferDuration: bufferMs }, fill)
     .then((o) => { if (sink.alive) output = o; else return o.dispose(); })
     .catch((err) => { sink.alive = false; onError?.(err); });
+  return sink;
+}
+
+// The built-in output on its own thread (audio-worker.mjs), fed through a shared ring. Making
+// speech briefly blocks the main thread; on the main thread the device's refill calls then go
+// unanswered (dropouts, worst on macOS, whose Core Audio asks for small chunks). primeMs of
+// silence is queued first, so the device's start-up can't eat the first syllable.
+export function workerAudioSink({ WorkerImpl = Worker, rate = SAMPLE_RATE, bufferMs = 50, primeMs = 200, seconds = 60, onError } = {}) {
+  const spawnedAt = performance.now();
+  const ring = createRing(rate * seconds);
+  if (primeMs > 0) ringWrite(ring, silence(primeMs, rate));
+  const worker = new WorkerImpl(new URL('./audio-worker.mjs', import.meta.url), { workerData: { rate, bufferMs, ring: { sab: ring.sab } } });
+  let exitResolve;
+  const exited = new Promise((r) => (exitResolve = r));
+  let openResolve;
+  const sink = {
+    alive: true,
+    spawnedAt,
+    primedSamples: 0,
+    opened: new Promise((r) => (openResolve = r)),
+    write(buf) {
+      if (!sink.alive) return;
+      ringWrite(ring, new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4));
+    },
+    async kill() {
+      const t = performance.now();
+      if (sink.alive) {
+        sink.alive = false;
+        ringClear(ring);
+        worker.postMessage('close');
+        const late = setTimeout(() => worker.terminate?.(), 1500);
+        await exited;
+        clearTimeout(late);
+      }
+      return { killMs: performance.now() - t };
+    },
+  };
+  const fail = (msg) => { if (!sink.alive) return; sink.alive = false; onError?.(new Error(msg)); };
+  worker.on('message', (m) => {
+    if (m === 'opened') openResolve();
+    else if (m?.error) { fail(m.error); openResolve(); }
+  });
+  worker.on('error', (e) => { fail(String(e?.message ?? e)); openResolve(); exitResolve(); });
+  worker.on('exit', (code) => { if (sink.alive) fail(`audio worker exited (${code})`); openResolve(); exitResolve(); });
   return sink;
 }
 

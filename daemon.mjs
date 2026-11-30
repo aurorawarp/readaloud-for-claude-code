@@ -396,13 +396,13 @@ async function main() {
   const errors = [];
   const onError = (kind, msg) => { errors.push({ kind, at: new Date().toISOString(), msg: String(msg).slice(0, 200) }); if (errors.length > 20) errors.shift(); };
 
-  const { createPlayer, ffplaySink, audioIoSink, pickSink } = await import('./player.mjs');
+  const { createPlayer, ffplaySink, workerAudioSink, pickSink } = await import('./player.mjs');
   // the built-in output needs nothing installed; ffplay is the fallback if it can't load here
   const audioIo = await import('@echogarden/audio-io').catch((e) => { log(`audio-io unavailable, using ffplay: ${e.message}`); return null; });
   const which = pickSink({ audioIo });
   log(`player: ${which}`);
   const player = createPlayer({ makeSink: () => (which === 'audio-io'
-    ? audioIoSink({ createAudioOutput: audioIo.createAudioOutput, onError: (e) => { log(`player: ${e.message}`); onError('audio-failed', e.message); } })
+    ? workerAudioSink({ onError: (e) => { log(`player: ${e.message}`); onError('audio-failed', e.message); } })
     : ffplaySink({ onError: (e) => { log(`player: ${e.message}`); if (e.code === 'ENOENT') onError('ffplay-missing', e.message); } })) });
   const { loadKokoro, createSpeaker } = await import('./speak.mjs');
   const { startChild } = await import('./summarize.mjs');

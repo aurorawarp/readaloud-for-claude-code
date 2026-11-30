@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OURS = 'readaloud/hook.mjs';
 const EVENTS = { Stop: 'stop', UserPromptSubmit: 'prompt' };
-const RUNTIME = ['daemon.mjs', 'hook.mjs', 'toggle.mjs', 'speak.mjs', 'player.mjs', 'summarize.mjs', 'package.json', 'package-lock.json', 'lib', 'install.mjs', 'templates'];
+const RUNTIME = ['daemon.mjs', 'hook.mjs', 'toggle.mjs', 'speak.mjs', 'player.mjs', 'summarize.mjs', 'package.json', 'package-lock.json', 'lib', 'install.mjs', 'templates', 'audio-worker.mjs'];
 const fwd = (p) => p.replace(/\\/g, '/');
 const isOurs = (h) => typeof h?.command === 'string' && fwd(h.command).includes(OURS);
 
