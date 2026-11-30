@@ -1,13 +1,18 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, rmSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCore } from '../daemon.mjs';
 import { DEFAULTS } from '../lib/defaults.mjs';
+
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
 
 // ---- the daemon core ----
 

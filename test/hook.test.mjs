@@ -1,10 +1,15 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, readFileSync, existsSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
 
 const HOOK = fileURLToPath(new URL('../hook.mjs', import.meta.url));
 

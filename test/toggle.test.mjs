@@ -1,11 +1,16 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
 
 const TOGGLE = fileURLToPath(new URL('../toggle.mjs', import.meta.url));
 
@@ -73,7 +78,7 @@ test('M14: off/on flip enabled; stop hits /stop and leaves enabled alone', async
 
     r = await toggle(home, 'bogus');
     assert.equal(r.code, 0);
-    assert.match(r.out, /usage/i);
+    assert.match(r.out, /unknown option bogus/i);
   } finally { await d.close(); }
 });
 

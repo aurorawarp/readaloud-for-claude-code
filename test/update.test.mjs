@@ -1,14 +1,20 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { needsSetup } from '../plugin.mjs';
 import { loadFailure } from '../daemon.mjs';
 
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
+
 function base(version) {
   const b = mkdtempSync(join(tmpdir(), 'ra-upd-'));
-  for (const f of ['hook.mjs', 'state.json']) writeFileSync(join(b, f), '{}');
+  writeFileSync(join(b, 'hook.mjs'), '');
+  writeFileSync(join(b, 'state.json'), JSON.stringify({ nodePath: process.execPath })); // set up on the Node running now
   if (version !== null) writeFileSync(join(b, 'version'), version);
   return b;
 }

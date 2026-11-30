@@ -1,13 +1,18 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createCore } from '../daemon.mjs';
 import { DEFAULTS } from '../lib/defaults.mjs';
+
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
 
 function speakerFake() {
   const sp = { replies: [], stops: 0 };
@@ -66,9 +71,8 @@ test('the plugin and the manual install both register the after-each-tool hook',
   const root = fileURLToPath(new URL('..', import.meta.url));
   const hooks = JSON.parse(readFileSync(join(root, 'hooks/hooks.json'), 'utf8')).hooks;
   const h = hooks.PostToolUse.flatMap((g) => g.hooks);
-  assert.equal(h.length, 1);
-  assert.equal(h[0].async, true);
-  assert.match(h[0].command, /plugin\.mjs" update$/);
+  assert.equal(h.length, 2, 'the sh and the PowerShell launcher');
+  for (const x of h) { assert.equal(x.async, true); assert.match(x.command, /run\.(sh|ps1)"\)*\s+update$/); }
   const { mergeHooks } = await import('../install.mjs');
   const s = mergeHooks({}, (k) => `"node" "C:/h/.claude/readaloud/hook.mjs" ${k}`);
   assert.match(s.hooks.PostToolUse[0].hooks[0].command, / update$/);

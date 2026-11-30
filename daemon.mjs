@@ -92,12 +92,16 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
   // off for this chat (/readaloud off, the menu) or for its window's folder (the menu)
   const muted = (st, sid) => Object.hasOwn(st.mutedSessions ?? {}, sid)
     || Object.keys(st.mutedFolders ?? {}).some((f) => inFolder(chatInfo.get(sid)?.cwd, f));
+  let claudeMissing = false; // reported once, until a child starts again
+  const isMissing = (e) => /claude binary not found/.test(String(e?.message ?? e));
   const spawnChild = (sid, systemPrompt, key) => {
     const child = startChild({ systemPrompt, session: sid });
+    claudeMissing = false;
     return { child, key };
   };
   const childFailed = (e) => {
     const msg = String(e?.message ?? e);
+    if (isMissing(e)) { if (!claudeMissing) { claudeMissing = true; log(`haiku: ${msg}`); onError('claude-missing', msg); } return; }
     const kind = /auth|login|401|403|credential|unauthori/i.test(msg) ? 'login-expired' : 'haiku-failed';
     log(`haiku: ${msg}`);
     onError(kind, msg);
@@ -153,7 +157,12 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
           entry = spawnChild(sid, buildSystemPrompt({ mode: st.mode, blocks: st.blocks, blockList }), promptKey(st));
         }
         entry.child.send(text);
-      } catch (e) { entry?.child?.kill?.(); childFailed(e); return; }
+      } catch (e) {
+        entry?.child?.kill?.(); childFailed(e);
+        // no Claude Code to summarize with: the reply is read word for word rather than dropped
+        if (isMissing(e)) yield* wordSentences(sid, text, { ...st, blocks: 'point' });
+        return;
+      }
       const { child } = entry;
       active.set(sid, child);
       const retryLeft = attempt === 0;
@@ -280,6 +289,7 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
   const core = {
     get children() { return children; },
     get lastTimings() { return lastTimings; },
+    drain: () => speaking?.done ?? Promise.resolve(),
     // speaks the last reply again (Replay last in the extension); null when there is none
     replay: () => (lastReply ? core.speak({ ...lastReply, session_id: `${lastReply.session_id}#replay` }) : null),
     heartbeat: touch,
@@ -321,7 +331,7 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
     },
 
     // with a session_id, stops only that session's speech, queued replies and children
-    async stop({ session_id: sid } = {}) {
+    async stop({ session_id: sid, keepSay = false } = {}) {
       touch();
       if (sid !== undefined) {
         for (const q of queue) if (q.sid === sid) q.cancelled = true;
@@ -329,15 +339,19 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
         if (speaking && speaking.sid === sid) { speaking = null; await speaker.stop(); }
         return;
       }
-      speaking = null;
+      // a /readaloud line being said is kept whole: only the queue and the children go
+      const keep = keepSay && speaking?.say;
+      if (!keep) speaking = null;
       for (const q of queue) q.cancelled = true;
       for (const sid of new Set([...children.keys(), ...active.keys()])) killChild(sid);
+      if (keep) return;
       await speaker.stop();
     },
 
     // state.json changed: turning off (everywhere, or for a chat) also silences what is playing now
     async settingsChanged(st) {
-      if (!st.enabled) { if (speaking || queue.length || children.size || active.size) await core.stop(); return; }
+      // a /readaloud line saying it was turned off is not cut short by that same change
+      if (!st.enabled) { if (speaking || queue.length || children.size || active.size) await core.stop({ keepSay: true }); return; }
       const busy = new Set([speaking?.sid, ...children.keys(), ...active.keys(), ...queue.map((q) => q.sid)].filter((x) => x !== undefined));
       for (const sid of busy) if (muted(st, sid)) await core.stop({ session_id: sid });
     },
@@ -361,6 +375,21 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
       await me.done;
       if (speaking === me) speaking = null;
       log(`update spoken (session ${sid}): ${sentences.length} sentence(s)`);
+      return { spoken: sentences.length };
+    },
+
+    // a short line from /readaloud, said even while Read Aloud is off (it confirms turning it off)
+    async say({ text } = {}) {
+      touch();
+      const sentences = splitSentences(String(text ?? ''));
+      if (!sentences.length) return { skipped: 'empty' };
+      for (const q of queue) q.cancelled = true;
+      if (speaking) { killActive(speaking.sid); speaking = null; await speaker.stop(); }
+      const me = { sid: 'readaloud', say: true };
+      me.done = speaker.speak(groupPieces((async function* () { yield* sentences; })(), getState().pieceSentences));
+      speaking = me;
+      await me.done;
+      if (speaking === me) speaking = null;
       return { spoken: sentences.length };
     },
 
@@ -399,6 +428,16 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
 }
 
 // ---------- the real process ----------
+
+// a chat's own Claude Code (the one bundled in the VS Code extension moves on every update):
+// stored only while the stored path is unset or gone
+export function rememberClaude(p, { store, exists = existsSync, log = () => {} }) {
+  const stored = store.get().claudePath;
+  if (!p || !/^claude(\.exe)?$/i.test(String(p).split(/[\\/]/).pop()) || !exists(p) || (stored && exists(stored))) return false;
+  store.update({ claudePath: String(p).replace(/\\/g, '/') });
+  log(`claude path: ${p}`);
+  return true;
+}
 
 export async function readBody(req) {
   req.setEncoding('utf8'); // a character split across chunks stays whole
@@ -494,8 +533,12 @@ async function main() {
     const url = req.url.split('?')[0];
     try {
       if (url === '/health') { core.heartbeat(); return send(200, { ok: true, loaded: !!tts, pid: process.pid, lastTimings: core.lastTimings, lastErrors: errors, chats: core.chats(), voices: tts ? Object.keys(tts.voices) : [] }); }
-      if (url === '/prompt') { send(200, { ok: true }); return core.prompt(j); }
+      // a /readaloud prompt is answered once its new-chat state is written, so the hook's change lands after it
+      if (url === '/prompt') { rememberClaude(j.claudeExec, { store, log }); if (j.isReadaloud) { await core.prompt(j); return send(200, { ok: true }); } send(200, { ok: true }); return core.prompt(j); }
       if (url === '/stop') { send(200, { ok: true }); return core.stop(j); }
+      if (url === '/say') { send(200, { ok: true }); return core.say(j); }
+      // /readaloud uninstall: exit once the line being said ends (at most 20 s: a cold start loads the voice first)
+      if (url === '/quit') { send(200, { ok: true }); await new Promise((r) => setTimeout(r, 300)); await Promise.race([core.drain(), new Promise((r) => setTimeout(r, 20000))]); return exit(); }
       if (url === '/update') { send(200, { ok: true }); return core.update(j); }
       if (url === '/prepare') { send(200, { ok: true }); return core.prepareOnly(j); }
       if (url === '/speak') { send(200, { ok: true }); return core.speak(j); }

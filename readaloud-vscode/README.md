@@ -15,25 +15,21 @@ This extension updates itself. **The plugin does not**, so keep it current (see 
 
 ## Setup
 
-**Windows** (PowerShell):
-1. Node.js 24+: `winget install OpenJS.NodeJS.LTS` (skip if `node -v` shows v24 or newer), then reopen the terminal.
-2. The plugin:
+Nothing to install but Claude Code: the plugin downloads its own copy of Node.js and the voice model the first time it runs, and never touches your PATH. Works in VS Code, Cursor, Windsurf and VSCodium.
+
+1. **What you need:** VS Code with the [Claude Code extension](https://marketplace.visualstudio.com/items?itemName=anthropic.claude-code), logged in.
+2. **Install the plugin.** In VS Code's terminal (**Terminal → New Terminal**), run:
    ```
    claude plugin marketplace add aurorawarp/readaloud-for-claude-code
    claude plugin install readaloud@readaloud
    ```
+   If `claude` is not found there, type `/plugins` in the Claude Code panel instead, add the marketplace `aurorawarp/readaloud-for-claude-code`, then install **readaloud**.
+3. **Start a new chat** in the Claude Code panel. Setup runs by itself the first time, about a minute.
+4. **Turn a chat on:** click 🔇 in the status bar or type `/readaloud on` in the chat. Send a message: you hear the reply.
+5. **Control panel:** this extension. **Read Aloud: Check setup** tells you if anything is missing.
+6. **Keep it updated and check it works:** Readout updates itself; for the plugin see [Updating](#updating). **Read Aloud: Show log** shows what happens, in plain words.
 
-**Mac** (Terminal):
-1. Node.js 24+: `brew install node` (skip if `node -v` shows v24 or newer).
-2. The plugin: the same two `claude plugin` commands as above.
-
-**Linux:** Node.js 24+ from nodejs.org, then the same two commands.
-
-**Then, on any system:**
-3. Start a **new chat** in Claude Code. The first time, setup runs in the background for about a minute (it downloads the voice model once).
-4. New chats start silent: click 🔇 in the status bar (or type `/readaloud on` in the chat) to turn that chat on, and send a message.
-
-This extension checks all of this when VS Code starts and offers a one-click fix for anything missing (or run **Read Aloud: Check setup**).
+This extension checks all of this when VS Code starts and offers a fix for anything missing (or run **Read Aloud: Check setup**). To remove Read Aloud, type `/readaloud uninstall` in a chat.
 
 ## Updating
 

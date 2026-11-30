@@ -2,7 +2,7 @@
 // state.json is the source of truth; the daemon and the hooks never depend on this extension.
 import * as vscode from 'vscode';
 import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync, appendFileSync, watch, openSync, readSync, closeSync, fstatSync } from 'node:fs';
-import { spawn, exec } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -13,7 +13,8 @@ type Health = { ok: boolean; loaded: boolean; pid: number; lastTimings?: { first
 type Last = { label?: string; untitled?: boolean } | null;
 type Chat = { session_id: string; cwd?: string; title?: string; transcript?: string; aiTitle?: string | null; lastPromptAt?: number };
 type Missing = { key: string; name: string; what: string; command: string | null; url: string };
-type SetupCheck = { missingItems(p: { platform: string; node: string | null; claude: boolean; plugin: boolean }): Missing[] };
+type SetupCheck = { missingItems(p: { claude: boolean; plugin: boolean; nodeFailed: string | null }): Missing[] };
+type ClaudePath = { resolveClaude(o?: { stored?: string | null }): string | null };
 type LogView = { formatLine(raw: string, titles?: Record<string, string>): string | null };
 type Watchdog = { createWatchdog(): { check(s: { healthy: boolean; setupRunning: boolean }): string } };
 type Controls = {
@@ -104,6 +105,7 @@ const NOTICES: Record<string, string> = {
   'login-expired': 'Read Aloud: Claude\'s login has expired, so replies can\'t be summarized. Run claude in a terminal and log in.',
   'model-broken': 'Read Aloud: the Kokoro voice model failed to load. Run the installer again.',
   'haiku-failed': 'Read Aloud: the Haiku summary failed. See the log for details.',
+  'claude-missing': 'Read Aloud can\'t find Claude Code to summarize with, so replies are read word for word. Run "Read Aloud: Check setup".',
 };
 
 export async function activate(ctx: vscode.ExtensionContext) {
@@ -112,15 +114,16 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const LV: LogView = await import(pathToFileURL(join(__dirname, '..', 'src', 'logview.mjs')).href);
   const W: Watchdog = await import(pathToFileURL(join(__dirname, '..', 'src', 'watchdog.mjs')).href);
   const S: SetupCheck = await import(pathToFileURL(join(__dirname, '..', 'src', 'setup-check.mjs')).href);
+  const CP: ClaudePath = await import(pathToFileURL(join(__dirname, '..', 'src', 'claude-path.mjs')).href);
 
   // ---- setup check: what's missing on this machine, each with a one-click install in a terminal ----
-  const probe = (cmd: string, arg: string) => new Promise<string | null>((res) =>
-    exec(`${cmd} ${arg}`, { timeout: 8000, windowsHide: true }, (err, out) => res(err ? null : String(out))));
   const checkSetup = async (sayAllGood: boolean) => {
-    const [node, claude] = await Promise.all([probe('node', '-v'), probe('claude', '--version')]);
-    let plugin = false;
+    // the engine's own finder: it also sees the Claude Code binary bundled in this editor's extension
+    const claude = !!CP.resolveClaude({ stored: readState().claudePath ?? null });
+    let plugin = false, nodeFailed: string | null = null;
     try { plugin = existsSync(join(BASE, 'hook.mjs')) && existsSync(join(BASE, 'state.json')); } catch {}
-    const missing = S.missingItems({ platform: process.platform, node: node?.trim() || null, claude: !!claude, plugin });
+    try { nodeFailed = readFileSync(join(BASE, 'node-failed'), 'utf8').trim() || null; } catch {}
+    const missing = S.missingItems({ claude, plugin, nodeFailed });
     log(`setup check: ${missing.length ? missing.map((m) => m.key).join(', ') + ' missing' : 'all set'}`);
     if (!missing.length) { if (sayAllGood) vscode.window.showInformationMessage('Read Aloud: everything it needs is installed.'); return; }
     for (const m of missing) {
@@ -268,7 +271,7 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const beat = setInterval(async () => {
     if (restarting || !existsSync(P.daemon)) return; // nothing installed yet: the setup check says so
     const ok = await health();
-    const action = dog.check({ healthy: ok, setupRunning: existsSync(join(BASE, 'setup.lock')) });
+    const action = dog.check({ healthy: ok, setupRunning: existsSync(join(BASE, 'setup.lock')) || existsSync(join(BASE, 'uninstalling')) });
     if (action.startsWith('restart')) {
       restarting = true;
       log('watchdog: the voice process stopped answering, restarting it');

@@ -1,7 +1,7 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,11 @@ import { createCore, SLOW_NOTICE } from '../daemon.mjs';
 import { DEFAULTS } from '../lib/defaults.mjs';
 import { CLOSING_LINE } from '../summarize.mjs';
 import { speakable, readOut, findBlocks } from '../lib/text.mjs';
+
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
 
 // A fake Haiku child: lines are streamed on demand; fail() ends it with an error.
 function fakeChildFactory(script = {}) {
@@ -199,14 +204,14 @@ test('F7: a child that fails with an auth error -> login-expired is reported, no
   assert.ok(log.some((m) => /401/.test(m)));
 });
 
-test('claude missing: /prompt still prepares the player and reports haiku-failed; /speak does not throw', async () => {
+test('claude missing: /prompt still prepares the player and reports claude-missing once; /speak reads the reply as is', async () => {
   const { core, player, errors, speaker } = makeCore({ startChild: noClaude });
   await core.prompt({ session_id: 's' });
   assert.equal(player.prepared, 1);
-  assert.ok(errors.some((e) => e.kind === 'haiku-failed'));
+  assert.ok(errors.some((e) => e.kind === 'claude-missing'));
   await core.speak({ session_id: 's', text: LONG });
-  assert.deepEqual(speaker.replies[0].pieces, []);
-  assert.equal(errors.filter((e) => e.kind === 'haiku-failed').length, 2);
+  assert.ok(speaker.replies[0].pieces.length > 0, 'read word for word, not dropped');
+  assert.equal(errors.filter((e) => e.kind === 'claude-missing').length, 1);
 });
 
 test('M5f: word + summarize, the block summary is late -> speech waits the block time, says the point marker, goes on', async () => {
@@ -229,7 +234,7 @@ test('word + summarize: an on-time block summary is used; a missing claude falls
   await b.core.speak({ session_id: 's', text: BLOCKED });
   const marker = speakable(BLOCKED, { blocks: 'point' }).find((x) => x.type === 'block').text;
   assert.ok(b.speaker.replies[0].pieces.includes(marker));
-  assert.ok(b.errors.some((e) => e.kind === 'haiku-failed'));
+  assert.ok(b.errors.some((e) => e.kind === 'claude-missing'));
 });
 
 test('word + summarize: /stop kills the block child', async () => {
@@ -389,4 +394,39 @@ test('replace: a second reply in the same session kills the child answering the 
   await p;
   assert.equal(children.made[0].killed, true, 'the old answering child is killed');
   assert.deepEqual(speaker.replies.at(-1).pieces, ['New.']);
+});
+
+test('off everywhere while a /readaloud line plays: the line is kept whole, waiting children are killed', async () => {
+  const { core, speaker, children, st } = makeCore();
+  await core.prompt({ session_id: 's' });
+  const p = core.say({ text: 'Read Aloud is off everywhere.' });
+  await new Promise((r) => setTimeout(r, 5));
+  st.enabled = false;
+  await core.settingsChanged(st);
+  assert.equal(speaker.stops, 0, 'the line is not stopped');
+  assert.ok(children.made.length > 0 && children.made.every((c) => c.killed), 'children killed');
+  await p;
+  assert.equal(speaker.replies.at(-1).stopped, false);
+  assert.deepEqual(speaker.replies.at(-1).pieces, ['Read Aloud is off everywhere.']);
+});
+
+test('rememberClaude: a missing stored path is replaced, a present one kept, a non-claude name ignored', async () => {
+  const { rememberClaude } = await import('../daemon.mjs');
+  const mk = (claudePath) => { const s = { st: { claudePath } }; s.get = () => s.st; s.update = (f) => Object.assign(s.st, f); return s; };
+  const WIN_CLAUDE = ['C:', 'ext', 'claude' + '.exe'].join('\\');
+  const real = new Set([WIN_CLAUDE, '/old/claude', '/x/node.exe']);
+  const exists = (p) => real.has(p);
+  let s = mk('/gone/claude');
+  assert.equal(rememberClaude(WIN_CLAUDE, { store: s, exists }), true);
+  assert.equal(s.st.claudePath, ['C:', 'ext', 'claude' + '.exe'].join('/'));
+  s = mk(undefined);
+  assert.equal(rememberClaude(WIN_CLAUDE, { store: s, exists }), true, 'none stored yet');
+  s = mk('/old/claude');
+  assert.equal(rememberClaude(WIN_CLAUDE, { store: s, exists }), false);
+  assert.equal(s.st.claudePath, '/old/claude', 'a stored path that exists is kept');
+  s = mk('/gone/claude');
+  assert.equal(rememberClaude('/x/node.exe', { store: s, exists }), false);
+  assert.equal(rememberClaude('/nowhere/claude', { store: s, exists }), false, 'a path that does not exist');
+  assert.equal(rememberClaude(undefined, { store: s, exists }), false);
+  assert.equal(s.st.claudePath, '/gone/claude');
 });

@@ -7,7 +7,7 @@
 // any left from a manual install are removed (they would run twice).
 //   node install.mjs [--plugin] [--model-from <transformers cache dir>] [--claude-path <file>] [--claude-home <dir>]
 //   node install.mjs --uninstall [--claude-home <dir>]
-import { readFileSync, writeFileSync, copyFileSync, cpSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, appendFileSync, copyFileSync, cpSync, mkdirSync, existsSync, rmSync, renameSync, readdirSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { homedir } from 'node:os';
@@ -80,9 +80,20 @@ export async function uninstall({ claudeHome = join(homedir(), '.claude'), stamp
   rmSync(base, { recursive: true, force: true });
 }
 
+// npm ships inside the Node download: next to node.exe in the Windows zip, in lib/ beside bin/node in
+// the macOS and Linux tarballs
+export function npmCli(node = process.execPath) {
+  for (const cli of [join(dirname(node), 'node_modules', 'npm', 'bin', 'npm-cli.js'), join(dirname(node), '..', 'lib', 'node_modules', 'npm', 'bin', 'npm-cli.js')]) {
+    if (existsSync(cli)) return cli;
+  }
+  return null;
+}
+
 function npm(args, cwd) {
-  const cli = join(dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
-  const r = existsSync(cli)
+  const cli = npmCli();
+  // on Read Aloud's private Node, a shell npm would be some other Node's
+  if (!cli && /[\\/]readaloud[\\/]node[\\/]/.test(process.execPath)) throw new Error(`npm not found next to ${process.execPath}`);
+  const r = cli
     ? spawnSync(process.execPath, [cli, ...args], { cwd, stdio: 'inherit', windowsHide: true })
     : spawnSync('npm', args, { cwd, stdio: 'inherit', shell: true, windowsHide: true });
   if (r.status !== 0) throw new Error(`npm ${args.join(' ')} failed`);
@@ -97,7 +108,8 @@ function verifyModel(base) {
 
 // steps: the slow outside steps (stop the daemon, npm, model check), swapped for fakes in tests.
 export async function install({ claudeHome = join(homedir(), '.claude'), modelFrom = null, claudePath = null, plugin = false, steps = {} } = {}) {
-  const { stopDaemon = killDaemon, runNpm = npm, verify = verifyModel } = steps;
+  const { resolveClaude } = await import('./lib/claude-path.mjs');
+  const { stopDaemon = killDaemon, runNpm = npm, verify = verifyModel, findClaude = resolveClaude } = steps;
   const base = join(claudeHome, 'readaloud');
   await stopDaemon(base);
   mkdirSync(base, { recursive: true });
@@ -113,12 +125,16 @@ export async function install({ claudeHome = join(homedir(), '.claude'), modelFr
     throw new Error('the model could not make a test sentence (download cut off?). The model folder was deleted; run the installer again.');
   }
 
-  const { resolveClaude } = await import('./lib/claude-path.mjs');
-  const claude = claudePath || resolveClaude();
-  if (!claude) throw new Error('could not find the claude binary: pass --claude-path <file>');
+  const claude = claudePath || findClaude();
+  // the voice process looks again on every reply (a chat passes its own Claude Code path), so this is not fatal
+  if (!claude) {
+    const note = 'Claude Code not found; replies will be read word for word until it is (or pass --claude-path <file>)';
+    console.log(note);
+    try { appendFileSync(join(base, 'log.txt'), `${new Date().toISOString()} setup: ${note}\n`); } catch {} // the VS Code log panel reads log.txt
+  }
   const { createStateStore } = await import('./lib/state.mjs');
   const store = createStateStore({ file: join(base, 'state.json') });
-  store.update({ nodePath: fwd(process.execPath), claudePath: fwd(claude), token: store.get().token || randomBytes(16).toString('hex') });
+  store.update({ nodePath: fwd(process.execPath), ...(claude ? { claudePath: fwd(claude) } : {}), token: store.get().token || randomBytes(16).toString('hex') });
 
   const hookCmd = (kind) => `"${fwd(process.execPath)}" "${fwd(join(base, 'hook.mjs'))}" ${kind}`;
   const sfile = join(claudeHome, 'settings.json');
@@ -128,12 +144,12 @@ export async function install({ claudeHome = join(homedir(), '.claude'), modelFr
     if (JSON.stringify(cleaned) !== JSON.stringify(cur)) writeSettings(sfile, cleaned);
   }
 
-  const cmd = readFileSync(join(HERE, 'templates', 'readaloud-command.md'), 'utf8').replaceAll('__READALOUD_HOME__', fwd(base));
+  const { commandFile } = await import('./lib/toggle.mjs');
   mkdirSync(join(claudeHome, 'commands'), { recursive: true });
-  writeFileSync(join(claudeHome, 'commands', 'readaloud.md'), cmd);
+  writeFileSync(join(claudeHome, 'commands', 'readaloud.md'), commandFile());
   // "<version> plugin" tells the plugin a manual install (with its own hooks) still needs redoing
   writeFileSync(join(base, 'version'), JSON.parse(readFileSync(join(HERE, 'package.json'), 'utf8')).version + (plugin ? ' plugin' : ''));
-  console.log(`${plugin ? 'plugin hooks in use' : `hooks merged into ${sfile} (backup saved next to it)`}, /readaloud written, claude at ${claude}`);
+  console.log(`${plugin ? 'plugin hooks in use' : `hooks merged into ${sfile} (backup saved next to it)`}, /readaloud written, claude at ${claude ?? '(not found)'}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

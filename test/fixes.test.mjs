@@ -1,6 +1,6 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, readdirSync, utimesSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, rmSync, writeFileSync, readFileSync, readdirSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createCore, authorized } from '../daemon.mjs';
@@ -8,6 +8,11 @@ import { DEFAULTS } from '../lib/defaults.mjs';
 import { createStateStore } from '../lib/state.mjs';
 import { takeLock } from '../lib/lock.mjs';
 import { startChild, LEAN_ENV } from '../summarize.mjs';
+
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
 
 // A fake child whose lines arrive after `delay` ms (Haiku "thinking"), one every 5 ms after that.
 function children(plan) {

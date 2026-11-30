@@ -3,11 +3,14 @@
 // isn't running. It never writes to stdout or stderr and always exits 0, so nothing it does can
 // reach the chat; errors go to log.txt.
 import { readFileSync, appendFileSync, mkdirSync, existsSync, statSync, openSync, readSync, fstatSync, closeSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { paths } from './lib/state.mjs';
+import { paths, createStateStore } from './lib/state.mjs';
+import { readaloudArgs, applyReadaloud } from './lib/toggle.mjs';
+import { uninstall, cleanupLater } from './lib/uninstall.mjs';
+import { resolveClaude } from './lib/claude-path.mjs';
 import { turnText } from './lib/text.mjs';
 
 const P = paths();
@@ -109,8 +112,23 @@ async function run(kind) {
     if (!(await ensureDaemon())) return;
     await post('/update', { session_id: input.session_id, pieces: t.pieces, headless: t.headless });
   } else if (kind === 'prompt') {
-    if (!(await ensureDaemon())) return;
-    await post('/prompt', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, isNew: isNewChat(input.transcript_path), title: titleOf(input.prompt), isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });
+    const args = readaloudArgs(input.prompt);
+    // /readaloud still changes state.json (and uninstalls) with the daemon unreachable; only the posts need it
+    const up = await ensureDaemon();
+    if (up) await post('/prompt', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, isNew: isNewChat(input.transcript_path), title: titleOf(input.prompt), isReadaloud: args !== null, claudeExec: process.env.CLAUDE_CODE_EXECPATH });
+    if (args === null) return;
+    const store = createStateStore({ file: P.state, log });
+    const text = await applyReadaloud(args, input.session_id || '', {
+      store, post: (p, b) => post(p, b),
+      uninstall: () => uninstall({
+        claudeHome: dirname(P.base), pluginData: process.env.CLAUDE_PLUGIN_DATA, log,
+        claude: resolveClaude({ stored: store.get().claudePath }),
+        say: (text) => post('/say', { text }), post: (p) => post(p),
+        run: (cmd, a) => spawnSync(cmd, a, { stdio: 'ignore', windowsHide: true, timeout: 60000 }).status,
+        cleanup: cleanupLater,
+      }),
+    });
+    if (text && up) await post('/say', { text });
   } else {
     log(`hook: unknown kind ${kind}`);
   }

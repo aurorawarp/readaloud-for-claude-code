@@ -5,7 +5,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/plugin.mjs\" setup",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/run.sh\" setup",
+            "async": true
+          },
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": ". ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 \"${CLAUDE_PLUGIN_ROOT}/bin/run.ps1\"))) setup",
             "async": true
           }
         ]
@@ -16,7 +22,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/plugin.mjs\" prompt",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/run.sh\" prompt",
+            "async": true
+          },
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": ". ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 \"${CLAUDE_PLUGIN_ROOT}/bin/run.ps1\"))) prompt",
             "async": true
           }
         ]
@@ -27,7 +39,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/plugin.mjs\" stop",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/run.sh\" stop",
+            "async": true
+          },
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": ". ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 \"${CLAUDE_PLUGIN_ROOT}/bin/run.ps1\"))) stop",
             "async": true
           }
         ]
@@ -38,7 +56,13 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/plugin.mjs\" update",
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/bin/run.sh\" update",
+            "async": true
+          },
+          {
+            "type": "command",
+            "shell": "powershell",
+            "command": ". ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 \"${CLAUDE_PLUGIN_ROOT}/bin/run.ps1\"))) update",
             "async": true
           }
         ]

@@ -1,38 +1,40 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nodeMajor, missingItems, PLUGIN_INSTALL } from '../src/setup-check.mjs';
+import { readFileSync } from 'node:fs';
+import { missingItems, PLUGIN_INSTALL } from '../src/setup-check.mjs';
 
-const allGood = { node: 'v24.13.0', claude: true, plugin: true };
+const allGood = { claude: true, plugin: true, nodeFailed: null };
 
-test('node version: v24 or newer is enough', () => {
-  assert.equal(nodeMajor('v24.13.0'), 24);
-  assert.equal(nodeMajor('v18.2.0\n'), 18);
-  assert.equal(nodeMajor(null), 0);
-  assert.equal(nodeMajor('garbage'), 0);
-});
-
-test('nothing missing: no notice', () => {
+test('nothing missing: no notice, and Node.js is never asked for (Read Aloud gets its own)', () => {
   for (const platform of ['win32', 'darwin', 'linux']) assert.deepEqual(missingItems({ platform, ...allGood }), []);
+  assert.deepEqual(missingItems({ platform: 'win32', claude: true, plugin: false, nodeFailed: null }).map((m) => m.key), ['plugin']);
 });
 
-test('each missing piece gets a plain explanation and the install command for this system', () => {
-  const win = missingItems({ platform: 'win32', node: null, claude: true, plugin: false });
-  assert.deepEqual(win.map((m) => m.key), ['node', 'plugin']);
-  assert.equal(win[0].command, 'winget install OpenJS.NodeJS.LTS');
-  assert.equal(win[1].command, PLUGIN_INSTALL);
-  for (const m of win) assert.ok(m.what.length > 10, 'says what it is for');
-
-  const mac = missingItems({ platform: 'darwin', node: 'v18.0.0', claude: true, plugin: true });
-  assert.deepEqual(mac.map((m) => [m.key, m.command]), [['node', 'brew install node']], 'FFmpeg is never asked for');
-  assert.match(mac[0].what, /18/, 'an old Node says which version it found');
-
-  const linux = missingItems({ platform: 'linux', node: 'v24.1.0', claude: false, plugin: false });
+test('each missing piece gets a plain explanation; the plugin install command once Claude Code is found', () => {
+  const win = missingItems({ platform: 'win32', claude: true, plugin: false, nodeFailed: null });
+  assert.equal(win[0].command, PLUGIN_INSTALL);
+  const linux = missingItems({ platform: 'linux', claude: false, plugin: false, nodeFailed: null });
   assert.deepEqual(linux.map((m) => m.key), ['claude', 'plugin']);
   assert.ok(linux[0].url, 'Claude Code itself links to its install page');
+  assert.equal(linux[1].command, null);
+  assert.match(linux[1].what, /after Claude Code/i);
+  for (const m of [...win, ...linux]) assert.ok(m.what.length > 10, 'says what it is for');
 });
 
-test('the plugin install needs Claude Code first, so it is only offered once Claude Code is found', () => {
-  const m = missingItems({ platform: 'darwin', node: 'v24.0.0', claude: false, plugin: false });
-  assert.equal(m.find((x) => x.key === 'plugin').command, null);
-  assert.match(m.find((x) => x.key === 'plugin').what, /after Claude Code/i);
+test('R7 a failed private Node download is named with its reason and what to do', () => {
+  const said = (why) => missingItems({ platform: 'darwin', claude: true, plugin: false, nodeFailed: why });
+  assert.deepEqual(said('network').map((m) => m.key), ['node'], 'the reason replaces the generic "plugin not set up"');
+  assert.match(said('network')[0].what, /download.*proxy.*10 minutes/i);
+  assert.match(said('checksum')[0].what, /checksum.*deleted/i);
+  assert.match(said('unsupported')[0].what, /Node\.js 24.*README/i);
+  assert.match(said('disk')[0].what, /disk/i);
+  assert.deepEqual(missingItems({ platform: 'darwin', claude: true, plugin: true, nodeFailed: 'network' }).map((m) => m.key), ['node'], 'set up before, but a Node update failed: still named');
+  assert.match(said('extract')[0].what, /xz/);
+  assert.match(missingItems({ claude: false, plugin: true, nodeFailed: null })[0].what, /word for word/);
+});
+
+test('the extension finds Claude Code with the same finder as the engine (a vendored copy kept identical)', () => {
+  const engine = readFileSync(new URL('../../lib/claude-path.mjs', import.meta.url), 'utf8');
+  const vendored = readFileSync(new URL('../src/claude-path.mjs', import.meta.url), 'utf8');
+  assert.equal(vendored.replace(/\r\n/g, '\n'), engine.replace(/\r\n/g, '\n'));
 });

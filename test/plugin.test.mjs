@@ -1,18 +1,23 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, readFileSync, existsSync, mkdirSync } from 'node:fs';
+import { mkdtempSync as mkdtemp, writeFileSync, readFileSync, existsSync, mkdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { install, mergeHooks } from '../install.mjs';
 import { needsSetup, runPlugin } from '../plugin.mjs';
 
+// every temp folder is removed when the file's tests end
+const made = [];
+const mkdtempSync = (p) => { const d = mkdtemp(p); made.push(d); return d; };
+after(() => { for (const d of made) rmSync(d, { recursive: true, force: true, maxRetries: 5 }); });
+
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const json = (f) => JSON.parse(readFileSync(join(ROOT, f), 'utf8'));
 const VERSION = json('package.json').version;
 const fakeSteps = { stopDaemon: async () => {}, runNpm: () => {}, verify: () => true };
 
-test('plugin manifests: one plugin "readaloud" at the repo root, versions match, three async hooks that call plugin.mjs', () => {
+test('plugin manifests: one plugin "readaloud" at the repo root, versions match, each event runs the sh and the PowerShell launcher', () => {
   const plugin = json('.claude-plugin/plugin.json');
   const market = json('.claude-plugin/marketplace.json');
   assert.equal(plugin.name, 'readaloud');
@@ -24,9 +29,13 @@ test('plugin manifests: one plugin "readaloud" at the repo root, versions match,
   assert.deepEqual(Object.keys(hooks).sort(), ['PostToolUse', 'SessionStart', 'Stop', 'UserPromptSubmit']);
   for (const [ev, kind] of [['SessionStart', 'setup'], ['UserPromptSubmit', 'prompt'], ['Stop', 'stop'], ['PostToolUse', 'update']]) {
     const h = hooks[ev].flatMap((g) => g.hooks);
-    assert.equal(h.length, 1);
-    assert.equal(h[0].async, true, `${ev} never slows Claude`);
-    assert.match(h[0].command, new RegExp(`^node "\\$\\{CLAUDE_PLUGIN_ROOT\\}/plugin\\.mjs" ${kind}$`));
+    assert.equal(h.length, 2, 'one launcher per shell; each steps aside on the other system');
+    for (const x of h) assert.equal(x.async, true, `${ev} never slows Claude`);
+    assert.equal(h[0].shell, undefined);
+    assert.equal(h[0].command, `sh "\${CLAUDE_PLUGIN_ROOT}/bin/run.sh" ${kind}`);
+    assert.equal(h[1].shell, 'powershell');
+    // loaded as text: the default execution policy refuses .ps1 files, not commands
+    assert.equal(h[1].command, `. ([scriptblock]::Create((Get-Content -Raw -Encoding UTF8 "\${CLAUDE_PLUGIN_ROOT}/bin/run.ps1"))) ${kind}`);
   }
   assert.equal(existsSync(join(ROOT, 'commands')), false, 'no commands/ folder: Claude Code would load the template as a broken plugin command');
 });
@@ -43,7 +52,7 @@ test('plugin mode install: no settings.json hooks (old ones removed, others kept
   const base = join(claude, 'readaloud');
   assert.equal(readFileSync(join(base, 'version'), 'utf8').trim(), `${VERSION} plugin`);
   assert.ok(existsSync(join(base, 'install.mjs')), 'the installer is kept, so uninstall works from there');
-  assert.match(readFileSync(join(claude, 'commands', 'readaloud.md'), 'utf8'), /readaloud\/toggle\.mjs/);
+  assert.doesNotMatch(readFileSync(join(claude, 'commands', 'readaloud.md'), 'utf8'), /^!/m, 'the prompt hook applies /readaloud; the command runs nothing');
   assert.equal(needsSetup({ base, version: VERSION }), false);
   assert.equal(needsSetup({ base, version: '9.9.9' }), true, 'a plugin update re-runs setup');
 });
@@ -79,7 +88,8 @@ test('plugin.mjs: not set up -> starts setup and runs no hook; set up -> runs th
   await runPlugin('stop', deps(Date.now() + 11 * 60000));
   assert.deepEqual(calls, ['setup'], 'retried after 10 min');
 
-  for (const f of ['hook.mjs', 'state.json']) writeFileSync(join(base, f), '{}');
+  writeFileSync(join(base, 'hook.mjs'), '');
+  writeFileSync(join(base, 'state.json'), JSON.stringify({ nodePath: process.execPath })); // set up on the Node running now
   writeFileSync(join(base, 'version'), `${VERSION} plugin`);
   calls.length = 0;
   await runPlugin('stop', deps());
