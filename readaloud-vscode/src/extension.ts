@@ -14,6 +14,7 @@ type Last = { label?: string; untitled?: boolean } | null;
 type Chat = { session_id: string; cwd?: string; title?: string; transcript?: string; aiTitle?: string | null; lastPromptAt?: number };
 type Missing = { key: string; name: string; what: string; command: string | null; url: string };
 type SetupCheck = { missingItems(p: { platform: string; node: string | null; claude: boolean; plugin: boolean }): Missing[] };
+type LogView = { formatLine(raw: string, titles?: Record<string, string>): string | null };
 type Watchdog = { createWatchdog(): { check(s: { healthy: boolean; setupRunning: boolean }): string } };
 type Controls = {
   titleFromTranscript(text: string): string | null;
@@ -108,6 +109,7 @@ const NOTICES: Record<string, string> = {
 export async function activate(ctx: vscode.ExtensionContext) {
   const M: Mirror = await import(pathToFileURL(join(__dirname, '..', 'src', 'mirror.mjs')).href);
   const C: Controls = await import(pathToFileURL(join(__dirname, '..', 'src', 'controls.mjs')).href);
+  const LV: LogView = await import(pathToFileURL(join(__dirname, '..', 'src', 'logview.mjs')).href);
   const W: Watchdog = await import(pathToFileURL(join(__dirname, '..', 'src', 'watchdog.mjs')).href);
   const S: SetupCheck = await import(pathToFileURL(join(__dirname, '..', 'src', 'setup-check.mjs')).href);
 
@@ -310,7 +312,33 @@ export async function activate(ctx: vscode.ExtensionContext) {
     if (!r) return notRunning();
     if (r.status !== 200) vscode.window.showInformationMessage('Read Aloud: nothing to replay.');
   });
-  cmd('readaloud.openLog', async () => {
+  // the Read Aloud panel in the Output view: the log in local time and plain words, followed live
+  const panel = vscode.window.createOutputChannel('Read Aloud', 'log');
+  ctx.subscriptions.push(panel);
+  let logPos = -1, logRest = '';
+  const followLog = () => {
+    try {
+      const fd = openSync(P.log, 'r');
+      try {
+        const size = fstatSync(fd).size;
+        if (logPos < 0 || size < logPos) { logPos = Math.max(0, size - 65536); logRest = ''; } // first look: the recent part
+        if (size === logPos) return;
+        const buf = Buffer.alloc(size - logPos);
+        readSync(fd, buf, 0, buf.length, logPos);
+        logPos = size;
+        const lines = (logRest + buf.toString('utf8')).split('\n');
+        logRest = lines.pop() ?? '';
+        const titles: Record<string, string> = {};
+        for (const c of chats) if (c.aiTitle || c.title) titles[c.session_id] = (c.aiTitle || c.title) as string;
+        for (const l of lines) { const t = LV.formatLine(l, titles); if (t) panel.appendLine(t); }
+      } finally { closeSync(fd); }
+    } catch {}
+  };
+  followLog();
+  const follow = setInterval(followLog, 2000);
+  ctx.subscriptions.push({ dispose: () => clearInterval(follow) });
+  cmd('readaloud.openLog', () => { followLog(); panel.show(true); });
+  cmd('readaloud.openLogFile', async () => {
     if (!existsSync(P.log)) return vscode.window.showInformationMessage('Read Aloud: no log yet.');
     await vscode.window.showTextDocument(vscode.Uri.file(P.log), { preview: true });
   });
