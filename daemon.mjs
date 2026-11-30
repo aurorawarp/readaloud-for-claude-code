@@ -2,8 +2,8 @@
 // createCore() is the policy (sessions, suppress, modes, retries, idle exit) with every side
 // effect injected, so it is unit-tested with fakes; main() wires it to HTTP, the lock file,
 // state.json, Kokoro and ffplay.
-import { appendFileSync, writeFileSync, mkdirSync, watch, unlinkSync, existsSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { appendFileSync, writeFileSync, mkdirSync, watch, unlinkSync, existsSync, readFileSync } from 'node:fs';
+import { createServer, request } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
@@ -409,11 +409,21 @@ export async function readBody(req) {
 
 async function main() {
   const { paths, createStateStore, writeAtomic } = await import('./lib/state.mjs');
-  const { takeLock, releaseLock } = await import('./lib/lock.mjs');
+  const { takeLockOrStale, releaseLock } = await import('./lib/lock.mjs');
   const P = paths();
   mkdirSync(P.base, { recursive: true });
   const log = (m) => { try { appendFileSync(P.log, `${new Date().toISOString()} ${m}\n`); } catch {} };
-  if (!takeLock(P.lock)) process.exit(0); // another daemon is running or starting
+  // does a daemon answer on the recorded port? (a lock whose owner never answers is stale)
+  const probe = () => new Promise((res) => {
+    try {
+      const port = Number(readFileSync(P.port, 'utf8')), token = JSON.parse(readFileSync(P.state, 'utf8')).token;
+      const q = request({ host: '127.0.0.1', port, path: '/health', method: 'POST', timeout: 1500, headers: { 'x-readaloud-token': token, 'content-length': 2 } }, (r) => { r.resume(); res(r.statusCode === 200); });
+      q.on('error', () => res(false)); q.on('timeout', () => { q.destroy(); res(false); });
+      q.end('{}');
+    } catch { res(false); }
+  });
+  if (!(await takeLockOrStale(P.lock, { probe }))) process.exit(0); // another daemon is running or starting
+  log(`daemon ${process.pid} holds the lock`);
 
   const store = createStateStore({ file: P.state, log });
   if (!store.get().token) store.update({ token: randomBytes(16).toString('hex') });

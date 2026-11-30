@@ -141,3 +141,17 @@ test('prepareOnly starts a child without stopping speech; the 3-child cap counts
   assert.ok(alive <= 3, `at most 3 children alive (${alive})`);
   await speaking;
 });
+
+test('lock held by a running process that is not our daemon (PID reused): taken over after 30 s if it never answers', async () => {
+  const { takeLockOrStale } = await import('../lib/lock.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'ra-lk2-'));
+  const lock = join(dir, 'daemon.lock');
+  const old = (Date.now() - 60000) / 1000;
+  writeFileSync(lock, String(process.pid)); // a live process: this test runner, not a daemon
+  utimesSync(lock, old, old);
+  assert.equal(await takeLockOrStale(lock, { probe: async () => true }), false, 'it answers: a real daemon, leave it');
+  assert.equal(await takeLockOrStale(lock, { probe: async () => false }), true, 'silent for 30 s+: stale, taken');
+  assert.equal(readFileSync(lock, 'utf8'), String(process.pid), 'now holds our PID');
+  writeFileSync(lock, String(process.pid)); // fresh lock, silent owner: maybe still starting
+  assert.equal(await takeLockOrStale(lock, { probe: async () => false }), false, 'younger than 30 s: never taken');
+});
