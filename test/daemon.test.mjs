@@ -265,7 +265,7 @@ test('timings: the log line has the hook time, Haiku first text, first sentence,
   await core.prompt({ session_id: 's' });
   await core.speak({ session_id: 's', text: LONG, at: Date.now() - 100 });
   const line = log.find((m) => m.startsWith('spoke session s'));
-  assert.match(line, /hook=\d{4}-\d\d-\d\dT\S+ speak=\+\d+ haikuFirstText=\+\d+ firstSentence=\+\d+ firstWrite=\+\d+ total=\+\d+/);
+  assert.match(line, /hook=\d{4}-\d\d-\d\dT\S+ speak=\+\d+ haikuFirstText=\+\d+ firstSentence=\+\d+ firstWrite=\+\d+ total=\+\d+ gaps=\d+/, 'the log also counts gaps: pieces that arrived after the audio ran out');
   const t = core.lastTimings;
   assert.ok(t.speakMs >= 100 && t.haikuFirstTextMs >= t.speakMs && t.firstSentenceMs >= t.haikuFirstTextMs && t.firstWriteMs >= t.firstSentenceMs && t.totalMs >= t.firstWriteMs, JSON.stringify(t));
 });

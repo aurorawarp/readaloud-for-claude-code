@@ -16,6 +16,9 @@ export const MAX_CHILDREN = 3;
 // The voice failed to load. While setup is replacing the packages that is expected, and a loaded
 // module stays broken in this process, so the daemon exits and the next request starts a fresh one.
 export const loadFailure = ({ setupRunning }) => (setupRunning ? 'exit' : 'report');
+// the built-in output has no buffer of its own (ffplay had one), so pieces are handed over further
+// ahead; a busy main thread then can't make the audio run dry between sentences
+const AUDIO_IO_FEED_AHEAD_MS = 3000;
 const MAX_CHATS = 50;
 const PENDING_NEW_MS = 30 * 60000; // a click in an empty new chat tab older than this is ignored // chats remembered for the menu and the window level
 export const SLOW_NOTICE = 'Summary is slow.';
@@ -248,9 +251,9 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
     }
     const src = sentences;
     sentences = (async function* () { for await (const s of src) { timing.firstSentenceAt ??= now(); yield s; } })();
-    let firstWrite = null;
+    let firstWrite = null, gaps = 0; // gaps: pieces handed over after the audio before them had run out
     const me = { sid };
-    me.done = speaker.speak(groupPieces(sentences, st.pieceSentences), { onPiece: () => { firstWrite ??= now(); } });
+    me.done = speaker.speak(groupPieces(sentences, st.pieceSentences), { onPiece: (p) => { firstWrite ??= now(); if (p?.underrun) gaps++; } });
     speaking = me;
     const r = await me.done;
     if (speaking === me) speaking = null;
@@ -268,7 +271,7 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
     const f = (x) => (x === null ? '-' : x);
     log(`spoke session ${sid}: mode=${st.mode} blocks=${st.blocks} pieces=${pieces} firstPieceMs=${f(lastTimings.firstPieceMs)} ` +
       `hook=${lastTimings.hookAt ?? '-'} speak=+${f(lastTimings.speakMs)} haikuFirstText=+${f(lastTimings.haikuFirstTextMs)} ` +
-      `firstSentence=+${f(lastTimings.firstSentenceMs)} firstWrite=+${f(lastTimings.firstWriteMs)} total=+${f(lastTimings.totalMs)}${r?.stopped ? ' (stopped)' : ''}`);
+      `firstSentence=+${f(lastTimings.firstSentenceMs)} firstWrite=+${f(lastTimings.firstWriteMs)} total=+${f(lastTimings.totalMs)} gaps=${gaps}${r?.stopped ? ' (stopped)' : ''}`);
     return { firstPieceMs: first, pieces };
   }
 
@@ -410,7 +413,7 @@ async function main() {
 
   let tts = null, loading = null, speaker = null;
   const modelDir = process.env.READALOUD_MODEL_DIR || `${P.base}/models`;
-  const load = () => (loading ??= loadKokoro({ modelDir }).then((t) => { tts = t; speaker = createSpeaker({ tts, player, log }); apply(store.get()); log(`kokoro loaded (throttling opt-out: ${t.throttlingOptOut})`); return t; })
+  const load = () => (loading ??= loadKokoro({ modelDir }).then((t) => { tts = t; speaker = createSpeaker({ tts, player, log }); if (which === 'audio-io') speaker.feedAheadMs = AUDIO_IO_FEED_AHEAD_MS; apply(store.get()); log(`kokoro loaded (throttling opt-out: ${t.throttlingOptOut})`); return t; })
     .catch((e) => {
       if (loadFailure({ setupRunning: existsSync(join(P.base, 'setup.lock')) }) === 'exit') {
         log('kokoro load failed while setup is running; exiting so the next request starts a fresh daemon');
