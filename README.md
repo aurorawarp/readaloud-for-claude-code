@@ -1,5 +1,7 @@
 # Read Aloud for Claude Code
 
+[![Install in VS Code](https://img.shields.io/badge/VS%20Code-Install%20Readout-0078d4?logo=visualstudiocode&logoColor=white)](https://vscode.dev/redirect?url=vscode:extension/aurorawarp.readaloud-vscode) [![VS Code Marketplace](https://img.shields.io/visual-studio-marketplace/v/aurorawarp.readaloud-vscode?label=Marketplace)](https://marketplace.visualstudio.com/items?itemName=aurorawarp.readaloud-vscode) [![Latest release](https://img.shields.io/github/v/release/aurorawarp/readaloud-for-claude-code?label=release)](https://github.com/aurorawarp/readaloud-for-claude-code/releases/latest)
+
 ![Claude finishes. You hear it. Claude replies, a hook hands it over, Read Aloud cleans it up, summarizes it, starts speaking at once and voices it with Kokoro, and you hear it.](docs/ra-overview.png)
 
 Hear Claude's replies. After every turn, a short summary in Claude's own voice is spoken by a local Kokoro text-to-speech model. It points you to tables, code and diagrams on screen instead of reading them out.
@@ -70,7 +72,7 @@ Then **open a new chat**: plugins load when a chat starts. Setup runs by itself 
 
 ### 3. The VS Code extension (optional)
 
-Search **Readout** in VS Code's Extensions panel: *Readout: Smart Spoken Summaries for Claude Code*. It adds the 🔊 button for each chat tab, all settings, and the setup check.
+[**Install in VS Code**](https://vscode.dev/redirect?url=vscode:extension/aurorawarp.readaloud-vscode) (opens VS Code at the extension), or search **Readout** in the Extensions panel: *Readout: Smart Spoken Summaries for Claude Code*. It adds the 🔊 button for each chat tab, all settings, and the setup check.
 
 ### If you hear nothing
 
