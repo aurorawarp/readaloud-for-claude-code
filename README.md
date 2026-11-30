@@ -36,63 +36,93 @@ A separate **Blocks** setting decides how code, tables and diagrams are spoken: 
 
 ## Install
 
-You need two things, then the plugin:
+### The two parts
 
-| Needed | Why |
-|---|---|
-| [Claude Code](https://docs.claude.com/en/docs/claude-code/setup), logged in | Read Aloud speaks its replies; the summary uses your own login |
-| [Node.js](https://nodejs.org) **24 or newer** | runs the voice and the hooks |
+| Part | What it does | Who needs it | How it updates |
+|---|---|---|---|
+| **1. The Read Aloud plugin** (the engine) | Listens to Claude Code, writes the summary, makes the voice and plays it. Adds `/readaloud`. | **Everyone**: terminal, VS Code, any editor | `claude plugin update readaloud@readaloud`, or turn on auto-update once (below) |
+| **2. The VS Code extension** *Readout* (the control panel) | A 🔊 button for each chat tab, every setting in VS Code, and a setup check | **Optional**, VS Code users only | Automatically, from the VS Code Marketplace |
 
-Nothing else: the voice model downloads itself, and the sound plays through your system's own audio (Windows, macOS and Linux are built in). [FFmpeg](https://ffmpeg.org) is used only as a fallback if that ever fails.
+The extension does not speak by itself. It controls the plugin, so **install the plugin first** and keep it up to date.
 
-The VS Code extension checks all of this when it starts and offers a one-click install for anything missing (or run **Read Aloud: Check setup**).
+You need [Claude Code](https://docs.claude.com/en/docs/claude-code/setup) (logged in) and [Node.js](https://nodejs.org) **24 or newer**. Nothing else: the voice model downloads itself and the sound plays through your system's own audio.
 
-### 1. Prerequisites
+### Windows
 
-**Windows** (PowerShell): `winget install OpenJS.NodeJS.LTS`
+1. **Node.js** (skip if `node -v` already shows v24 or newer). In PowerShell:
+   ```
+   winget install OpenJS.NodeJS.LTS
+   ```
+   Then close and reopen the terminal.
+2. **The plugin.** In PowerShell:
+   ```
+   claude plugin marketplace add aurorawarp/readaloud-for-claude-code
+   claude plugin install readaloud@readaloud
+   ```
+3. **Start a new chat** in Claude Code. The first time, setup runs by itself in the background (about a minute: it downloads the 326 MB voice model once).
+4. **Turn the chat on.** New chats start silent: type `/readaloud on` in the chat (or click 🔇 in VS Code, see step 5). Send a message: you hear the reply.
+5. **Optional, VS Code:** [Install Readout in VS Code](https://vscode.dev/redirect?url=vscode:extension/aurorawarp.readaloud-vscode), or search **Readout** in the Extensions panel. Then reload VS Code.
+6. **Keep the plugin updated:** see [Updating](#updating).
 
-**Mac** (Terminal, with [Homebrew](https://brew.sh)): `brew install node`
+### Mac
 
-**Linux:** Node.js 24+ from [nodejs.org](https://nodejs.org/en/download) (distro packages are often older).
+1. **Node.js** (skip if `node -v` already shows v24 or newer). In Terminal, with [Homebrew](https://brew.sh):
+   ```
+   brew install node
+   ```
+2. **The plugin.** In Terminal:
+   ```
+   claude plugin marketplace add aurorawarp/readaloud-for-claude-code
+   claude plugin install readaloud@readaloud
+   ```
+3. **Start a new chat** in Claude Code (`claude` in Terminal, or a new chat in VS Code). Setup runs by itself the first time, about a minute.
+4. **Turn the chat on:** type `/readaloud on` in the chat, then send a message.
+5. **Optional, VS Code:** [Install Readout in VS Code](https://vscode.dev/redirect?url=vscode:extension/aurorawarp.readaloud-vscode), then reload VS Code.
+6. **Keep the plugin updated:** see [Updating](#updating).
 
-Then **open a new terminal** (or restart VS Code) and check that `node -v` shows v24 or newer.
+### Linux
 
-### 2. The plugin
+1. **Node.js 24+** from [nodejs.org](https://nodejs.org/en/download) (distro packages are often older). Check with `node -v`.
+2. **The plugin:**
+   ```
+   claude plugin marketplace add aurorawarp/readaloud-for-claude-code
+   claude plugin install readaloud@readaloud
+   ```
+3. **Start a new chat**, type `/readaloud on`, send a message.
+4. **Optional, VS Code:** [Install Readout in VS Code](https://vscode.dev/redirect?url=vscode:extension/aurorawarp.readaloud-vscode).
+5. **Keep the plugin updated:** see [Updating](#updating).
 
-In Claude Code:
-```
-/plugin install readaloud --marketplace aurorawarp/readaloud-for-claude-code
-```
+Inside Claude Code you can also install the plugin with one line: `/plugin install readaloud --marketplace aurorawarp/readaloud-for-claude-code` (not available in the VS Code chat panel; use the terminal commands there).
 
-From a terminal (for example when using the VS Code chat panel, where `/plugin` isn't available):
-```
-claude plugin marketplace add aurorawarp/readaloud-for-claude-code
-claude plugin install readaloud@readaloud
-```
+### Updating
 
-Then **open a new chat**: plugins load when a chat starts. Setup runs by itself in the background: it puts the runtime in `~/.claude/readaloud`, installs its packages and downloads the Kokoro voice model (about 326 MB) once, usually in a minute or two. Progress is in `~/.claude/readaloud/log.txt`.
+The VS Code extension updates itself. **The plugin does not**, unless you turn that on. An old plugin with a new extension works, but misses fixes and settings.
 
-**New chats start silent.** Click 🔇 in VS Code's status bar, or type `/readaloud on` in the chat, to hear it.
-
-### 3. The VS Code extension (optional)
-
-[**Install in VS Code**](https://vscode.dev/redirect?url=vscode:extension/aurorawarp.readaloud-vscode) (opens VS Code at the extension), or search **Readout** in the Extensions panel: *Readout: Smart Spoken Summaries for Claude Code*. It adds the 🔊 button for each chat tab, all settings, and the setup check.
+- **Turn on auto-update once (recommended):** in Claude Code, run `/plugin`, open **Marketplaces → readaloud**, choose **Enable auto-update**.
+- **Or update by hand** whenever a new version is out:
+  ```
+  claude plugin marketplace update readaloud
+  claude plugin update readaloud@readaloud
+  ```
+  then start a new chat.
+- **Check which plugin version you run:** `cat ~/.claude/readaloud/version` (Mac, Linux) or `type %USERPROFILE%\.claude\readaloud\version` (Windows).
 
 ### If you hear nothing
 
-1. Is the chat on? New chats start silent: `/readaloud on`.
-2. Run `node -v` in a new terminal. It must show v24 or newer.
-3. Look at the end of `~/.claude/readaloud/log.txt`. It names what failed.
-4. Still stuck? Open an issue with those three outputs.
+1. **Is the chat on?** New chats start silent: `/readaloud on`.
+2. **Is the plugin current?** Check the version (above) against the [latest release](https://github.com/aurorawarp/readaloud-for-claude-code/releases/latest), and update if it's older.
+3. **Is Node.js 24+?** `node -v` in a new terminal.
+4. **Read the log:** the end of `~/.claude/readaloud/log.txt` names what failed. A line `player: audio-io` means the built-in audio is in use.
+5. Still stuck? [Open an issue](https://github.com/aurorawarp/readaloud-for-claude-code/issues) with those outputs.
 
 ### Without the plugin system
 
 ```
-node install.mjs                      # adds the two hooks to ~/.claude/settings.json (backup first)
+node install.mjs                      # adds the hooks to ~/.claude/settings.json (backup first)
 node install.mjs --model-from <dir>   # reuse a transformers.js cache that already has the model
 ```
 
-**Uninstall:** `/plugin uninstall readaloud`, then `node ~/.claude/readaloud/install.mjs --uninstall` removes the runtime, the model, `/readaloud` and any hooks it added (nothing else).
+**Uninstall:** `claude plugin uninstall readaloud@readaloud`, then `node ~/.claude/readaloud/install.mjs --uninstall` removes the engine, the voice model, `/readaloud` and any hooks it added (nothing else). Uninstall the VS Code extension from the Extensions panel.
 
 ## Privacy and cost
 
