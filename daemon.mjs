@@ -16,7 +16,8 @@ export const MAX_CHILDREN = 3;
 // The voice failed to load. While setup is replacing the packages that is expected, and a loaded
 // module stays broken in this process, so the daemon exits and the next request starts a fresh one.
 export const loadFailure = ({ setupRunning }) => (setupRunning ? 'exit' : 'report');
-const MAX_CHATS = 50; // chats remembered for the menu and the window level
+const MAX_CHATS = 50;
+const PENDING_NEW_MS = 30 * 60000; // a click in an empty new chat tab older than this is ignored // chats remembered for the menu and the window level
 export const SLOW_NOTICE = 'Summary is slow.';
 export const CHILD_IDLE_MS = 10 * 60000; // a waiting child with no /speak this long is killed
 const TIMEOUTS = { slowNoticeMs: 8000, giveUpMs: 20000, blockWaitMs: 3000, bridgeRoomMs: 700, bridgePollMs: 30 };
@@ -57,7 +58,7 @@ const overlap = (a, b) => {
   return n / Math.min(A.size, B.size);
 };
 
-export function createCore({ getState, speaker, player, startChild, log = () => {}, now = () => Date.now(), apply = () => {}, onError = () => {}, timeouts = {}, audioAhead = () => ({ ms: 0, queued: 0 }) }) {
+export function createCore({ getState, speaker, player, startChild, log = () => {}, now = () => Date.now(), apply = () => {}, onError = () => {}, timeouts = {}, audioAhead = () => ({ ms: 0, queued: 0 }), newChat = () => {} }) {
   const { slowNoticeMs, giveUpMs, blockWaitMs, bridgeRoomMs, bridgePollMs } = { ...TIMEOUTS, ...timeouts };
   const children = new Map(); // session -> { child, key, preparedAt }
   const suppress = new Map(); // session -> time
@@ -284,10 +285,17 @@ export function createCore({ getState, speaker, player, startChild, log = () => 
 
     chats: () => [...chatInfo].map(([session_id, v]) => ({ session_id, ...v })).sort((a, b) => b.lastPromptAt - a.lastPromptAt),
 
-    async prompt({ session_id: sid, isReadaloud = false, cwd, title, transcript } = {}) {
+    async prompt({ session_id: sid, isReadaloud = false, cwd, title, transcript, isNew = false } = {}) {
       touch();
       noteChat(sid, { cwd, title, transcript }, true);
-      const st = getState();
+      let st = getState();
+      // a new chat's first message: it starts as the "new chats start" setting says, flipped once when
+      // the button was clicked in that window's empty new chat tab (pendingNewFlip)
+      if (isNew) {
+        const flip = Object.entries(st.pendingNewFlip ?? {}).find(([f, at]) => inFolder(cwd, f) && now() - Date.parse(at) < PENDING_NEW_MS);
+        const off = (st.newChats !== 'on') !== !!flip;
+        if (off || flip) { newChat(sid, { off, folder: flip?.[0] ?? null }); log(`new chat starts ${off ? 'off' : 'on'} (session ${sid})`); st = getState(); }
+      }
       if (st.stopOnType !== false) {
         for (const q of queue) if (q.sid === sid) q.cancelled = true;
         if (speaking && speaking.sid === sid) { speaking = null; killActive(sid); await speaker.stop(); }
@@ -416,6 +424,12 @@ async function main() {
   const core = createCore({
     getState: () => store.reload(),
     speaker: lazySpeaker, player, log, apply: (st) => apply(st), onError,
+    newChat: (sid, { off, folder }) => {
+      const cur = store.reload(), fields = {};
+      if (off) fields.mutedSessions = { ...(cur.mutedSessions ?? {}), [sid]: new Date().toISOString() };
+      if (folder) { const p = { ...(cur.pendingNewFlip ?? {}) }; delete p[folder]; fields.pendingNewFlip = p; }
+      store.update(fields);
+    },
     audioAhead: () => ({ ms: player.bufferedMs(), queued: speaker?.queued ?? 0 }),
     startChild: ({ systemPrompt }) => {
       const st = store.get();

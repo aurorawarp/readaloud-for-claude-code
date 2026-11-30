@@ -99,4 +99,5 @@ test('the hooks send the chat\'s folder; prompt also sends the start of the mess
   assert.equal(got['/speak'].cwd, 'C:\\work\\web');
   assert.equal(got['/prompt'].transcript, join(home, 'none.jsonl'), 'the chat log, so the button can find the chat by its tab title');
   assert.equal(got['/speak'].transcript, join(home, 'none.jsonl'));
+  assert.equal(got['/prompt'].isNew, true, 'no reply in the log yet: the first message of a new chat');
 });

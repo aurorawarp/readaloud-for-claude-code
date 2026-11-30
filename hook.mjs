@@ -2,7 +2,7 @@
 // a prompt. It only collects what to send and posts it to the daemon, starting the daemon if it
 // isn't running. It never writes to stdout or stderr and always exits 0, so nothing it does can
 // reach the chat; errors go to log.txt.
-import { readFileSync, appendFileSync, mkdirSync, existsSync } from 'node:fs';
+import { readFileSync, appendFileSync, mkdirSync, existsSync, statSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { request } from 'node:http';
 import { fileURLToPath } from 'node:url';
@@ -57,6 +57,14 @@ export function titleOf(prompt) {
   return i > 20 ? s.slice(0, i) : s.slice(0, 60);
 }
 
+// the first message of a chat: its log has no reply yet (a long log never is)
+export function isNewChat(file) {
+  try {
+    const st = statSync(file);
+    return st.size < 200000 && !readFileSync(file, 'utf8').includes('"type":"assistant"');
+  } catch { return true; } // no log yet
+}
+
 function readTranscript(file) {
   try {
     return readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -75,7 +83,7 @@ async function run(kind) {
     await post('/speak', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, text: t.text, final: t.pieces.at(-1) ?? '', headless: t.headless, at });
   } else if (kind === 'prompt') {
     if (!(await ensureDaemon())) return;
-    await post('/prompt', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, title: titleOf(input.prompt), isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });
+    await post('/prompt', { session_id: input.session_id, cwd: input.cwd, transcript: input.transcript_path, isNew: isNewChat(input.transcript_path), title: titleOf(input.prompt), isReadaloud: /^\s*\/readaloud\b/.test(String(input.prompt ?? '')) });
   } else {
     log(`hook: unknown kind ${kind}`);
   }

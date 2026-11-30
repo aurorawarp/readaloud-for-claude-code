@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inFolder, currentChat, titleFromTranscript, chatForTab, toggleChat, icon } from '../src/controls.mjs';
+import { inFolder, currentChat, titleFromTranscript, chatForTab, chatInView, toggleChat, icon } from '../src/controls.mjs';
 
 const chats = [
   { session_id: 'b', cwd: 'C:\\work\\api', title: 'add a test', aiTitle: 'API tests', lastPromptAt: 300 },
@@ -49,4 +49,43 @@ test('the icon shows the chat in view', () => {
   assert.equal(icon({ enabled: true, mutedSessions: { a: 't' } }, chats[0]), '🔊', 'another chat is unaffected');
   assert.equal(icon({ enabled: false }, chats[0]), '🔇');
   assert.equal(icon({ enabled: true }, null), '🔊');
+});
+
+test('the chat in view is never an older titled chat the tab does not show', () => {
+  const list = [...chats, { session_id: 'new', cwd: 'C:/work/web', title: 'hello', aiTitle: null, lastPromptAt: 50 }];
+  const folders = ['C:/work/web'];
+  const named = chatInView(list, { label: 'Parser bug fix', isEditor: false, last: null, folders });
+  assert.equal(named.chat.session_id, 'a');
+  assert.deepEqual(named.last, { label: 'Parser bug fix' });
+  const fresh = chatInView(list, { label: 'Claude Code', isEditor: false, last: { label: 'Parser bug fix' }, folders });
+  assert.equal(fresh.chat.session_id, 'new', 'an untitled tab is the untitled chat, even though older chats were typed in later');
+  assert.equal(fresh.untitled, true);
+  assert.deepEqual(fresh.last, { untitled: true });
+  const blank = chatInView(chats, { label: 'Claude Code', isEditor: false, last: null, folders });
+  assert.equal(blank.chat, null, 'a new chat with nothing sent yet: no older chat is picked');
+  assert.equal(blank.untitled, true);
+  const code = chatInView(list, { label: 'daemon.mjs', isEditor: true, last: { label: 'Parser bug fix' }, folders });
+  assert.equal(code.chat.session_id, 'a', 'a code file keeps the last chat tab seen');
+  const codeAfterNew = chatInView(list, { label: 'daemon.mjs', isEditor: true, last: { untitled: true }, folders });
+  assert.equal(codeAfterNew.chat.session_id, 'new');
+  assert.equal(chatInView(list, { label: 'daemon.mjs', isEditor: true, last: null, folders }).chat, null, 'nothing seen yet: no guess');
+});
+
+test('in a new chat with nothing sent yet, the icon shows the default and a click flips it for that chat', () => {
+  const now = '2026-11-30T00:00:00.000Z';
+  const ctx = { untitled: true, folders: ['C:/work/web'] };
+  assert.equal(icon({ enabled: true }, null, ctx), '🔇', 'new chats start off by default');
+  assert.equal(icon({ enabled: true, newChats: 'on' }, null, ctx), '🔊');
+  assert.deepEqual(toggleChat({ enabled: true }, null, now, ctx), { pendingNewFlip: { 'C:/work/web': now } });
+  assert.equal(icon({ enabled: true, pendingNewFlip: { 'C:/work/web': now } }, null, ctx), '🔊', 'flipped: this chat will start on');
+  assert.equal(icon({ enabled: true, newChats: 'on', pendingNewFlip: { 'C:/work/web': now } }, null, ctx), '🔇');
+  assert.deepEqual(toggleChat({ enabled: true, pendingNewFlip: { 'C:/work/web': now, 'D:/x': now } }, null, now, ctx), { pendingNewFlip: { 'D:/x': now } }, 'a second click undoes it');
+  assert.equal(toggleChat({ enabled: true }, null, now, { untitled: false, folders: [] }), null, 'no chat at all: nothing to switch');
+});
+
+test('"new chats start" is a setting with off as the default', async () => {
+  const { readFileSync } = await import('node:fs');
+  const p = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).contributes.configuration.properties['readaloud.newChats'];
+  assert.equal(p.default, 'off');
+  assert.deepEqual(p.enum, ['off', 'on']);
 });

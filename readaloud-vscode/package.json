@@ -2,7 +2,7 @@
   "name": "readaloud-vscode",
   "displayName": "Readout: Smart Spoken Summaries for Claude Code",
   "description": "Hear a short, smart summary of every Claude Code reply in a local voice. Choose compact, minimal or word for word, 28 voices and speed, with one on/off switch per chat.",
-  "version": "0.2.3",
+  "version": "0.2.5",
   "publisher": "aurorawarp",
   "author": "aurorawarp",
   "license": "MIT",
@@ -244,6 +244,19 @@
           "default": true,
           "order": 11,
           "description": "Stop speaking when you send a new prompt."
+        },
+        "readaloud.newChats": {
+          "type": "string",
+          "enum": [
+            "off",
+            "on"
+          ],
+          "default": "off",
+          "enumDescriptions": [
+            "A new chat starts silent; click 🔇 in it to turn it on",
+            "A new chat speaks from its first reply"
+          ],
+          "description": "Whether a new chat starts with Read Aloud on or off. Chats you already have keep their own setting."
         },
         "readaloud.newReply": {
           "type": "string",

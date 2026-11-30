@@ -186,3 +186,44 @@ test('window off while its chat speaks stops it; chats() lists each chat with it
   assert.equal(speaker.stops, 1, 'turning off its window stops it');
   await p;
 });
+
+function newChatCore(state) {
+  const calls = [];
+  const st = { ...DEFAULTS, leadIn: false, ...state };
+  const speaker = slowSpeaker(), startChild = children();
+  const c = createCore({ getState: () => st, speaker, player: { prepare() {} }, startChild, newChat: (sid, { off, folder }) => {
+    calls.push([sid, off]);
+    if (off) st.mutedSessions = { ...(st.mutedSessions ?? {}), [sid]: 'x' };
+    if (folder) { const p = { ...st.pendingNewFlip }; delete p[folder]; st.pendingNewFlip = p; }
+  } });
+  return { c, st, calls, speaker };
+}
+
+test('new chats start off by default; an existing chat is never touched', async () => {
+  assert.equal(DEFAULTS.newChats, 'off');
+  const { c, calls, speaker } = newChatCore();
+  await c.prompt({ session_id: 'old', cwd: 'C:/work', isNew: false });
+  await c.speak({ session_id: 'old', text: TEXT });
+  assert.equal(speaker.replies.length, 1, 'an existing chat still speaks');
+  await c.prompt({ session_id: 'n1', cwd: 'C:/work', isNew: true });
+  assert.deepEqual(calls, [['n1', true]]);
+  assert.equal((await c.speak({ session_id: 'n1', text: TEXT })).skipped, 'muted', 'a new chat starts silent');
+});
+
+test('with "new chats start on", a new chat speaks', async () => {
+  const { c, calls, speaker } = newChatCore({ newChats: 'on' });
+  await c.prompt({ session_id: 'n1', cwd: 'C:/work', isNew: true });
+  assert.deepEqual(calls, [], 'nothing to switch');
+  await c.speak({ session_id: 'n1', text: TEXT });
+  assert.equal(speaker.replies.length, 1);
+});
+
+test('a click in an empty new chat flips the next new chat in that window, once', async () => {
+  const { c, calls, speaker } = newChatCore({ pendingNewFlip: { 'C:/work': new Date().toISOString() } });
+  await c.prompt({ session_id: 'n1', cwd: 'C:/work/sub', isNew: true });
+  assert.deepEqual(calls, [['n1', false]], 'default off, flipped: this one starts on');
+  await c.speak({ session_id: 'n1', text: TEXT });
+  assert.equal(speaker.replies.length, 1);
+  await c.prompt({ session_id: 'n2', cwd: 'C:/work', isNew: true });
+  assert.deepEqual(calls.at(-1), ['n2', true], 'used once: the next one is off again');
+});

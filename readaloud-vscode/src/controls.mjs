@@ -25,15 +25,45 @@ export function chatForTab(chats = [], label, folders = []) {
   return (want && chats.find((c) => (c.aiTitle ?? '').trim() === want)) || currentChat(chats, folders);
 }
 
-const isOff = (st, chat) => st.enabled === false || (!!chat && Object.hasOwn(st.mutedSessions ?? {}, chat.session_id));
+const byTitle = (chats, want) => chats.find((c) => (c.aiTitle ?? '').trim() === want) ?? null;
+// a chat Claude hasn't titled yet (a new one) in this window, the newest if there are several
+const newestUntitled = (chats, folders) => chats
+  .filter((c) => !c.aiTitle && folders.some((f) => inFolder(c.cwd, f)))
+  .sort((a, b) => (b.lastPromptAt ?? 0) - (a.lastPromptAt ?? 0))[0] ?? null;
 
-// the state.json fields to change, or null when there is no chat to switch
-export function toggleChat(st, chat, now = new Date().toISOString()) {
-  if (st.enabled === false) return { enabled: true }; // off everywhere (/readaloud off all): a click undoes it
-  if (!chat) return null;
-  const m = { ...(st.mutedSessions ?? {}) };
-  if (Object.hasOwn(m, chat.session_id)) delete m[chat.session_id]; else m[chat.session_id] = now;
-  return { mutedSessions: m };
+// The chat in view, and what to remember about the last chat tab seen. A tab whose label matches a
+// chat's title is that chat. Any other non-editor tab is a chat Claude hasn't titled yet: the
+// newest untitled chat in this window, or none when nothing has been sent in it yet. A code file
+// keeps the last chat tab seen. An older titled chat is never picked for a tab that isn't it.
+export function chatInView(chats = [], { label = null, isEditor = false, last = null, folders = [] } = {}) {
+  const want = String(label ?? '').trim();
+  if (want && byTitle(chats, want)) return { chat: byTitle(chats, want), last: { label: want }, untitled: false };
+  if (want && !isEditor) return { chat: newestUntitled(chats, folders), last: { untitled: true }, untitled: true };
+  if (last?.label) return { chat: byTitle(chats, last.label), last, untitled: false };
+  if (last?.untitled) return { chat: newestUntitled(chats, folders), last, untitled: true };
+  return { chat: null, last: null, untitled: false };
 }
 
-export const icon = (st, chat) => (isOff(st, chat) ? '🔇' : '🔊');
+const pendingHere = (st, folders) => folders.length > 0 && Object.keys(st.pendingNewFlip ?? {}).some((p) => folders.some((f) => inFolder(f, p)));
+// an empty new chat tab starts as the "new chats start" setting says, flipped by a click there
+const isOff = (st, chat, { untitled = false, folders = [] } = {}) => st.enabled === false
+  || (chat ? Object.hasOwn(st.mutedSessions ?? {}, chat.session_id) : untitled && (st.newChats !== 'on') !== pendingHere(st, folders));
+
+// The state.json fields to change, or null when there is nothing to switch. In a new chat with
+// nothing sent yet the click marks "the next new chat in this window starts the other way"
+// (pendingNewFlip); the daemon applies it to that chat's first message.
+export function toggleChat(st, chat, now = new Date().toISOString(), { untitled = false, folders = [] } = {}) {
+  if (st.enabled === false) return { enabled: true }; // off everywhere (/readaloud off all): a click undoes it
+  if (chat) {
+    const m = { ...(st.mutedSessions ?? {}) };
+    if (Object.hasOwn(m, chat.session_id)) delete m[chat.session_id]; else m[chat.session_id] = now;
+    return { mutedSessions: m };
+  }
+  if (!untitled || !folders.length) return null;
+  const p = { ...(st.pendingNewFlip ?? {}) };
+  if (pendingHere(st, folders)) { for (const k of Object.keys(p)) if (folders.some((f) => inFolder(f, k))) delete p[k]; }
+  else for (const f of folders) p[f] = now;
+  return { pendingNewFlip: p };
+}
+
+export const icon = (st, chat, ctx = {}) => (isOff(st, chat, ctx) ? '🔇' : '🔊');

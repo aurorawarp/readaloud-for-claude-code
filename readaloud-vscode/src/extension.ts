@@ -10,12 +10,14 @@ import { pathToFileURL } from 'node:url';
 
 type State = Record<string, any>;
 type Health = { ok: boolean; loaded: boolean; pid: number; lastTimings?: { firstPieceMs: number | null } | null; lastErrors?: { kind: string; at: string; msg?: string }[]; voices?: string[]; chats?: Chat[] };
+type Last = { label?: string; untitled?: boolean } | null;
 type Chat = { session_id: string; cwd?: string; title?: string; transcript?: string; aiTitle?: string | null; lastPromptAt?: number };
 type Controls = {
   titleFromTranscript(text: string): string | null;
   chatForTab(chats: Chat[], label: string | null, folders: string[]): Chat | null;
-  toggleChat(st: State, chat: Chat | null): State | null;
-  icon(st: State, chat: Chat | null): string;
+  chatInView(chats: Chat[], o: { label: string | null; isEditor: boolean; last: Last; folders: string[] }): { chat: Chat | null; last: Last; untitled: boolean };
+  toggleChat(st: State, chat: Chat | null, now?: string, ctx?: { untitled: boolean; folders: string[] }): State | null;
+  icon(st: State, chat: Chat | null, ctx?: { untitled: boolean; folders: string[] }): string;
 };
 type Mirror = {
   mirrorKeys(pkg: unknown): string[];
@@ -125,13 +127,19 @@ export async function activate(ctx: vscode.ExtensionContext) {
     } catch { return null; }
   };
   // the chat tab in view; when focus is elsewhere, the last chat tab seen in this window
-  let lastChatLabel: string | null = null;
-  const inView = (): Chat | null => {
+  let lastChat: Last = null;
+  let loggedTab = '';
+  const inView = (): { chat: Chat | null; untitled: boolean; folders: string[] } => {
     for (const c of chats) c.aiTitle = titleOf(c.transcript);
-    const label = vscode.window.tabGroups.activeTabGroup.activeTab?.label ?? null;
-    if (label && chats.some((c) => c.aiTitle === label)) lastChatLabel = label;
+    const tab = vscode.window.tabGroups.activeTabGroup.activeTab;
+    const inp = tab?.input;
+    const isEditor = inp instanceof vscode.TabInputText || inp instanceof vscode.TabInputTextDiff || inp instanceof vscode.TabInputNotebook || inp instanceof vscode.TabInputNotebookDiff;
     const folders = (vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath);
-    return C.chatForTab(chats, lastChatLabel, folders);
+    const r = C.chatInView(chats, { label: tab?.label ?? null, isEditor, last: lastChat, folders });
+    lastChat = r.last;
+    const seen = `${tab?.label} | ${inp instanceof vscode.TabInputWebview ? `webview ${inp.viewType}` : isEditor ? 'editor' : (inp?.constructor?.name ?? 'none')} -> ${r.chat?.session_id ?? (r.untitled ? 'new chat, nothing sent yet' : 'no chat')}`;
+    if (seen !== loggedTab) { loggedTab = seen; log(`tab: ${seen}`); }
+    return { chat: r.chat, untitled: r.untitled, folders };
   };
   const pkg = ctx.extension.packageJSON;
   const KEYS = M.mirrorKeys(pkg);
@@ -144,9 +152,9 @@ export async function activate(ctx: vscode.ExtensionContext) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
   item.command = 'readaloud.toggleChat';
   const render = () => {
-    const st = lastGood, fw = lastFirstWord(), chat = inView();
-    item.text = C.icon(st, chat);
-    const name = chat ? `"${chat.aiTitle || chat.title || 'this chat'}"` : 'no chat yet';
+    const st = lastGood, fw = lastFirstWord(), v = inView(), chat = v.chat;
+    item.text = C.icon(st, chat, v);
+    const name = chat ? `"${chat.aiTitle || chat.title || 'this chat'}"` : v.untitled ? 'this new chat' : 'no chat yet';
     const now = st.enabled === false ? 'off everywhere (click to turn on)' : item.text === '🔇' ? `off for ${name}` : `on for ${name}`;
     item.tooltip = `Read Aloud: ${now} · mode ${st.mode ?? 'compact'}${fw ? ` · last first word ${fw}` : ''}\nClick to turn this chat on or off`;
   };
@@ -238,8 +246,9 @@ export async function activate(ctx: vscode.ExtensionContext) {
   });
   cmd('readaloud.toggleChat', async () => {
     await health(); // the newest chats, so a chat started a moment ago is found
-    const patch = C.toggleChat(readState(), inView());
-    if (!patch) { vscode.window.showInformationMessage('Read Aloud: send a message in a Claude chat first, then click to turn that chat on or off.'); return; }
+    const v = inView();
+    const patch = C.toggleChat(readState(), v.chat, undefined, v);
+    if (!patch) { vscode.window.showInformationMessage('Read Aloud: open a Claude chat tab, then click to turn that chat on or off.'); return; }
     updateState(patch);
     render();
     if (patch.enabled === true) await ensureDaemon();
